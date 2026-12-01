@@ -195,7 +195,6 @@ export async function authorize(req, env, DB, site, url) {
   if (!client) return errorPage('This app isn\'t registered with RookieGamers anymore. Start connecting again from your AI app.');
   const player = await DB.prepare('SELECT name FROM players WHERE id = ?').bind(pid).first();
   const isDev = await isDeveloper(DB, pid);
-  const open = env.OPEN_DEVELOPERS === '1';
   const err = url.searchParams.get('err');
   return page('Connect an AI app', `<h1>Connect ${esc(client.name)} to RookieGamers</h1>
 <p class="lede"><b>${esc(client.name)}</b> wants to act as your developer account${player ? `, <b>${esc(player.name)}</b>,` : ''} through the RookieGamers MCP server. It will send you back to <b>${esc(hostOf(p.redirect_uri))}</b>.</p>
@@ -205,7 +204,7 @@ export async function authorize(req, env, DB, site, url) {
 ${err ? `<div class="note err" style="margin-top:14px">${esc(err)}</div>` : ''}
 <form class="form" method="post" action="/oauth/authorize" style="margin-top:18px;max-width:none">
 <input type="hidden" name="rq" value="${esc(rq)}">
-${isDev ? '' : open ? '<p class="muted">Approving also makes you a RookieGamers developer.</p>' : '<p class="muted">Publishing is invite-only for now. Paste your developer invite code to continue.</p><input name="invite" placeholder="inv_..." aria-label="Invite code" required>'}
+${isDev ? '' : '<p class="muted">Approving also makes you a RookieGamers developer. Your first game goes to a quick review before it\'s live. Have a developer invite code? Paste it to skip review (optional).</p><input name="invite" placeholder="inv_... (optional)" aria-label="Invite code (optional)">'}
 <div style="display:flex;gap:10px"><button class="btn" type="submit" name="decision" value="allow">Allow</button><button class="btn ghost" type="submit" name="decision" value="deny" formnovalidate>Cancel</button></div></form>`);
 }
 
@@ -229,8 +228,9 @@ async function decide(req, env, DB, site) {
     await DB.prepare('DELETE FROM oauth_requests WHERE id = ?').bind(rq).run();
     return backTo(p.redirect_uri, { error: 'access_denied', error_description: 'The developer cancelled.', state: p.state, iss: site });
   }
-  if (!await isDeveloper(DB, pid)) {
-    try { await becomeDeveloper(DB, env, pid, String(f.get('invite') || '').trim()); }
+  const invite = String(f.get('invite') || '').trim();
+  if (invite || !await isDeveloper(DB, pid)) {
+    try { await becomeDeveloper(DB, env, pid, invite); }
     catch (e) {
       if (e instanceof DevError) return new Response(null, { status: 303, headers: { location: `/oauth/authorize?rq=${rq}&err=${encodeURIComponent(e.message)}` } });
       throw e;

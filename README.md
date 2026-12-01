@@ -59,14 +59,14 @@ Secrets (Workers & Pages, rookiegamers, Settings, Variables and Secrets):
 | `ADSENSE_CLIENT` | Optional. `ca-pub-...` once AdSense approves rookiegamers.com for H5 Games Ads. Without it, ads are sponsors and "play next" house ads. Also adds Google's line to /ads.txt |
 | `ADS_TXT` | Optional. Extra seller lines for /ads.txt, one per line, exactly as an ad network gives them (for example `example.com, 12345, DIRECT, abc`). With neither this nor `ADSENSE_CLIENT`, /ads.txt lists no sellers |
 
-Variables in `wrangler.jsonc`: `SITE_URL` (also the token issuer), `EMAIL_FROM`, `STRIPE_TAX` (`"1"` turns on Stripe Tax at checkout), `ADS_TEST` (`"1"` shows Google test ads), `PROMO_CPM_CENTS` (the price of promoted clips per 1000 views), `OPEN_DEVELOPERS` (`"1"` lets anyone signed in become a developer; otherwise it takes an invite), and `GAMES_HOST` once `games.rookiegamers.com` routes to this Worker. Until `GAMES_HOST` is set, hosted games are served from `/hosted/<slug>/` in an opaque-origin sandbox.
+Variables in `wrangler.jsonc`: `SITE_URL` (also the token issuer), `EMAIL_FROM`, `STRIPE_TAX` (`"1"` turns on Stripe Tax at checkout), `ADS_TEST` (`"1"` shows Google test ads), `PROMO_CPM_CENTS` (the price of promoted clips per 1000 views), and `GAMES_HOST` once `games.rookiegamers.com` routes to this Worker. Until `GAMES_HOST` is set, hosted games are served from `/hosted/<slug>/` in an opaque-origin sandbox.
 
 Until `rookiegamers.com` points at Cloudflare, set `SITE_URL` to the workers.dev address.
 
 ### Admin
 
 ```sh
-# a developer invite (send them /dev?invite=<code>)
+# a developer invite: optional, lets them skip the first-game review (send them /dev?invite=<code>)
 curl -X POST https://rookiegamers.com/api/admin/invites -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' -d '{"note":"for a friend"}'
 # give a seeded game to its developer (they sign in once first)
 curl -X POST https://rookiegamers.com/api/admin/games/handofnine/owner -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' -d '{"email":"dev@example.com"}'

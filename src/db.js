@@ -54,7 +54,7 @@ const SCHEMA = [
     score_mode TEXT NOT NULL DEFAULT 'best', score_order TEXT NOT NULL DEFAULT 'desc', max_score INTEGER, key_hash TEXT,
     live INTEGER NOT NULL DEFAULT 1, owner_id TEXT, version TEXT, coin INTEGER NOT NULL DEFAULT 0, payout_wallet TEXT, released_at INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS games_owner ON games(owner_id)`,
-  // Developers publish games. Becoming one takes an invite code (or OPEN_DEVELOPERS=1).
+  // Developers publish games. Anyone can become one; an invite code skips the first-game review.
   // Game studios: a name, logo, website and about text, shown on /studio/<slug> and on each of
   // their games' pages. A developer owns the studios they make; admins can edit any of them.
   `CREATE TABLE IF NOT EXISTS studios (slug TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id TEXT, logo TEXT, url TEXT, bio TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,

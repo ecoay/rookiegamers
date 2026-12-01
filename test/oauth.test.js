@@ -159,15 +159,21 @@ test('signed-out developers are sent to sign in and come back', async () => {
   assert.equal(r.headers.get('location'), `/signin?next=${encodeURIComponent(next)}`);
 });
 
-test('a player who is not a developer needs an invite, or joins when publishing is open', async () => {
+test('anyone can connect without an invite (first game reviewed); an invite skips review', async () => {
   const { DB, cookie } = await setup({ developer: false });
   const id = await registerClient(DB);
-  const closed = await approve(DB, cookie, id);
-  assert.equal(closed.res.status, 303);
-  assert.match(closed.res.headers.get('location'), /err=/);
+  const page = await (await call(DB, (await call(DB, `/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: id, redirect_uri: 'https://claude.ai/api/mcp/auth_callback', code_challenge: challenge, code_challenge_method: 'S256' })}`)).headers.get('location'), { headers: { cookie } })).text();
+  assert.doesNotMatch(page, /name="invite"[^>]*required/);
+  const noCode = await approve(DB, cookie, id);
+  assert.match(noCode.res.headers.get('location'), /code=rgc_/);
+  const d = await DB.prepare('SELECT player_id, approved_at FROM developers').first();
+  assert.ok(d && !d.approved_at);
+  const bad = await approve(DB, cookie, id, { form: { invite: 'inv_nope' } });
+  assert.match(bad.res.headers.get('location'), /err=/);
   await DB.prepare("INSERT INTO dev_invites (code, created_at) VALUES ('inv_abc', 0)").run();
   const withInvite = await approve(DB, cookie, id, { form: { invite: 'inv_abc' } });
   assert.match(withInvite.res.headers.get('location'), /code=rgc_/);
+  assert.ok((await DB.prepare('SELECT approved_at FROM developers WHERE player_id = ?').bind(d.player_id).first()).approved_at);
 });
 
 test('cancel sends access_denied back to the app', async () => {

@@ -19,15 +19,23 @@ const fail = (status, msg) => { throw new DevError(status, msg); };
 
 export const isDeveloper = async (DB, pid) => !!(pid && await DB.prepare('SELECT 1 FROM developers WHERE player_id = ?').bind(pid).first());
 
+// Anyone signed in can become a developer; their first game goes to the review queue. A developer
+// invite code is optional: it marks them approved, so their games skip review.
 export async function becomeDeveloper(DB, env, pid, code) {
-  if (await isDeveloper(DB, pid)) return true;
-  const p = await DB.prepare('SELECT name FROM players WHERE id = ?').bind(pid).first();
-  if (env.OPEN_DEVELOPERS !== '1') {
-    const inv = code && await DB.prepare('SELECT * FROM dev_invites WHERE code = ? AND used_by IS NULL').bind(String(code)).first();
-    if (!inv) fail(403, 'Publishing is invite-only for now. Ask for a developer invite link.');
-    await DB.prepare('UPDATE dev_invites SET used_by = ? WHERE code = ?').bind(pid, inv.code).run();
+  code = String(code || '').trim();
+  let inv = null;
+  if (code) {
+    inv = await DB.prepare('SELECT * FROM dev_invites WHERE code = ? AND used_by IS NULL').bind(code).first();
+    if (!inv) fail(403, 'That invite code isn\'t valid or was already used. Leave it blank to join anyway: your first game will go to the review queue.');
   }
-  await DB.prepare('INSERT OR IGNORE INTO developers (player_id, name, created_at) VALUES (?, ?, ?)').bind(pid, p?.name || 'developer', now()).run();
+  if (!await isDeveloper(DB, pid)) {
+    const p = await DB.prepare('SELECT name FROM players WHERE id = ?').bind(pid).first();
+    await DB.prepare('INSERT OR IGNORE INTO developers (player_id, name, created_at) VALUES (?, ?, ?)').bind(pid, p?.name || 'developer', now()).run();
+  }
+  if (inv) {
+    await DB.prepare('UPDATE dev_invites SET used_by = ? WHERE code = ?').bind(pid, inv.code).run();
+    await trust(DB, pid);
+  }
   return true;
 }
 

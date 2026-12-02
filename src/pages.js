@@ -239,6 +239,21 @@ ${Object.keys(months).length ? Object.entries(months).map(([m, games]) => `<sect
 const NET_NAMES = { scenespot: 'SceneSpot', google: 'Google', discord: 'Discord', x: 'X', twitch: 'Twitch', github: 'GitHub' };
 const REASONS = { link: r => `Linked ${NET_NAMES[r.ref] || r.ref}`, referral: () => 'A friend you invited played', welcome: () => 'Joined through a friend' };
 
+// Streamers: add the Rookie Gamers Bot to their Twitch channel. Linking Twitch comes first
+// (the bot checks the channel is yours), so that link chains straight into the bot authorization.
+const BOT_START = '/api/twitch-bot/authorize?role=channel';
+async function twitchBotPanel(DB, env, p, have) {
+  if (!env.TWITCH_BOT_CLIENT_ID || !env.TWITCH_BOT_CLIENT_SECRET) return '';
+  const tw = have.has('twitch') ? await DB.prepare("SELECT subject FROM identities WHERE player_id = ? AND provider = 'twitch'").bind(p.id).first() : null;
+  const on = tw ? await DB.prepare('SELECT 1 AS x FROM twitch_bot_channels WHERE id = ?').bind(tw.subject).first() : null;
+  const canLink = providers(env).social.some(x => x.id === 'twitch');
+  const action = on ? '<p class="ok">Rookie Gamers Bot is in your channel.</p><a class="btn ghost small" href="' + BOT_START + '">Reconnect</a>'
+    : tw ? '<a class="btn small" href="' + BOT_START + '">Add the bot to my channel</a>'
+    : canLink ? `<a class="btn small" href="/auth/twitch?next=${encodeURIComponent(BOT_START)}">Link Twitch and add the bot</a>`
+    : '<p class="muted">Twitch linking opens soon.</p>';
+  return `<div class="panel" id="twitch-bot"><h3>Streaming on Twitch?</h3><p class="muted">Add Rookie Gamers Bot to your channel. When you stream a RookieGamers game, you show up live on RookieGamers and the bot posts game moments in your chat.</p>${action}</div>`;
+}
+
 // Gems, the invite link, referrals and linked networks, on your own profile.
 async function myGrowth(DB, env, p) {
   const prov = providers(env).social;
@@ -252,6 +267,7 @@ async function myGrowth(DB, env, p) {
 <div class="copy"><input id="inviteUrl" readonly value="${esc(invite)}" aria-label="Your invite link"><button class="btn small" id="inviteCopy" type="button">Copy</button><button class="btn ghost small" id="inviteShare" type="button" hidden>Share</button></div>
 <p class="muted small">${refs.joined} joined · ${refs.played} played and paid out</p></div>
 <div class="panel"><h3>Linked accounts</h3>${prov.length ? `<ul class="links">${prov.map(x => `<li${x.id === 'scenespot' ? ' class="featured"' : ''}><span>${esc(x.name)}${x.id === 'scenespot' ? ' <span class="x2">2× gems</span>' : ''}</span>${have.has(x.id) ? '<span class="ok">Linked</span>' : `<a class="btn small${x.id === 'scenespot' ? ' gold' : ''}" href="/auth/${esc(x.route)}?next=/u/${esc(p.id)}">Link, +${linkGems(x.id)} ${GEM}</a>`}</li>`).join('')}</ul>` : '<p class="muted">Linking social accounts opens soon.</p>'}</div>
+${await twitchBotPanel(DB, env, p, have)}
 ${history.length ? `<div class="panel"><h3>Recent gems</h3><ul class="links">${history.map(h => `<li><span>${esc((REASONS[h.reason] || (() => h.reason))(h))}<br><span class="muted small">${new Date(h.at).toISOString().slice(0, 10)}</span></span><span class="gems">+${h.amount}</span></li>`).join('')}</ul></div>` : ''}</div>`;
 }
 

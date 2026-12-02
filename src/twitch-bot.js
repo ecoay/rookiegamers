@@ -90,6 +90,10 @@ async function authorize(req, env, DB, url, returned) {
   const linked = role === 'channel' ? await DB.prepare("SELECT subject FROM identities WHERE player_id = ? AND provider = 'twitch'").bind(player).first() : null;
   const botId = await getBotId(env, DB);
   if (role === 'bot' && !admin && !paired) return json({ error: 'Only a Rookie Gamers admin can authorize the bot account.' }, 403);
+  // Not linked yet: link Twitch on Rookie Gamers, then come straight back here.
+  if (role === 'channel' && botId && !returned && !linked) {
+    return redirect('/auth/twitch?next=' + encodeURIComponent(ROOT + '/authorize?role=channel'));
+  }
   if (role === 'channel' && (!botId || !VALID_ID.test(linked?.subject || ''))) {
     return json({ error: botId ? 'Link Twitch on Rookie Gamers first.' : 'The Rookie Gamers bot account is awaiting authorization.' }, 409);
   }
@@ -131,6 +135,9 @@ async function authorize(req, env, DB, url, returned) {
       } });
       if (!response.ok && response.status !== 409) return json({ error: 'Twitch subscription failed.', type, status: response.status }, 502);
     }
+  }
+  if (role === 'channel' && player) {
+    return redirect('/u/' + encodeURIComponent(player) + '#twitch-bot', [setCookie(req, STATE_COOKIE, '', 0)]);
   }
   return new Response(role === 'bot' ? 'Rookie Gamers Bot authorized.' : 'Your channel is connected to Rookie Gamers Bot.', {
     headers: { 'content-type': 'text/plain', 'cache-control': 'no-store', 'set-cookie': setCookie(req, STATE_COOKIE, '', 0) },

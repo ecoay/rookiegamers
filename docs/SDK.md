@@ -64,6 +64,28 @@ Call first, once. `game` is your slug. `test: true` (or `?rg_test=1` in the URL)
 | `rg.game.loaded()` | Once, when the game can be played |
 | `rg.game.gameplayStart()` | A round, level or match begins |
 | `rg.game.gameplayStop()` | It ends, pauses, or a menu opens |
+| `rg.game.onBeforeHandoff(fn)` | Optional. `fn({ reason })` runs just before the portal stops your game. See below |
+
+#### Save before your game is shut down
+
+Your game can be shut down at any moment, with no warning: the player closes the tab, opens it with **Pop out** (the page stops its own copy), goes to another game, or the phone kills a background tab. Anything you only save on a timer can be lost, and the player comes back to an older save.
+
+- Save on `pagehide`. It fires in all of those cases, even inside the portal frame.
+- Send that last save with `fetch(url, { method: 'POST', body, keepalive: true })` or `navigator.sendBeacon(url, body)`, so it still arrives after the page is gone. A normal `fetch` is cancelled when the page closes. `rg.data` already does this for you.
+
+```js
+window.addEventListener('pagehide', () => {
+  navigator.sendBeacon('https://my-game.example/api/save', JSON.stringify(state));
+});
+```
+
+When the portal itself is the one stopping your game (Pop out, Play here instead, or a play-next card), it warns you first. Pass `rg.game.onBeforeHandoff` a function, and the portal waits for its Promise, up to about 1.5 seconds, before it stops the frame. `reason` is `"popout"`, `"playhere"` or `"navigate"`. Pending `rg.data` writes are sent at the same time. Games that don't use it are stopped after the same short wait, so keep the `pagehide` save as well. Added in SDK 1.8.0.
+
+```js
+rg.game.onBeforeHandoff(async ({ reason }) => {
+  await saveToMyServer(state);
+});
+```
 
 ### Player
 

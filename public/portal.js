@@ -19,6 +19,21 @@
   const target = () => (B.origins[0] === 'null' ? '*' : null);
   function send(msg, origin) { frame.contentWindow.postMessage(Object.assign({ rg: 1 }, msg), target() || origin); }
   let gameOrigin = null;
+  // Handoff: before this page stops the game (Pop out, Play here instead, going to another game),
+  // warn it so it can save, and wait for its answer, 1.5 seconds at most. Games that don't listen
+  // (rg.game.onBeforeHandoff) just hit the timeout, or skip it on SDKs too old to answer.
+  const handoffs = new Map();
+  let handoffSeq = 0;
+  function handoff(reason) {
+    if (!ready || !gameOrigin) return Promise.resolve();
+    return new Promise(res => {
+      const id = ++handoffSeq;
+      const t = setTimeout(() => { handoffs.delete(id); res(); }, 1500);
+      handoffs.set(id, () => { clearTimeout(t); handoffs.delete(id); res(); });
+      send({ type: 'handoff', id, data: { reason } }, gameOrigin);
+    });
+  }
+  function stopGame() { frame.src = 'about:blank'; ready = false; gameOrigin = null; }
   let muted = false;
   try { muted = localStorage.getItem('rg.muted') === '1'; } catch (e) { /* private mode */ }
 
@@ -224,8 +239,9 @@
         document.body.dataset.playing = m.data && m.data.event === 'start' ? '1' : '0';
         if (m.data && m.data.event === 'stop') setTimeout(refreshBoards, 1500);
         return;
+      case 'handoff-done': { const f = m.data && handoffs.get(m.data.id); if (f) f(); return; }
       case 'go':
-        if (m.data && /^[a-z0-9-]{1,32}$/.test(m.data.slug)) location.href = '/play/' + m.data.slug + (B.popout ? '/popout' : '') + '?ref=' + B.game;
+        if (m.data && /^[a-z0-9-]{1,32}$/.test(m.data.slug)) { const to = '/play/' + m.data.slug + (B.popout ? '/popout' : '') + '?ref=' + B.game; await handoff('navigate'); location.href = to; }
         return;
     }
   });
@@ -275,21 +291,49 @@
   // player out. So there we fill the screen with the game ourselves instead: same button, same
   // effect, and typing just works. Everywhere else keeps the real full screen.
   // Pop out: the game opens alone in its own tab. This tab stops its copy so the two don't play
-  // over each other (double sound, two saves racing), and offers to bring it back.
+  // over each other (double sound, two saves racing), and offers to bring it back. The new tab
+  // opens straight from the click (the link itself), so popup blockers never see it; only this
+  // tab's copy waits for the handoff before it stops.
+  // The two tabs talk over a BroadcastChannel: "Play here instead" asks the popped-out tab to
+  // warn its game and stop, and waits for that (2 seconds at most) before reloading here.
+  let bc = null;
+  try { bc = new BroadcastChannel('rg-play-' + B.game); } catch (e) { /* old browser */ }
+  if (bc && B.popout) bc.onmessage = async e => {
+    if (!e.data || e.data.type !== 'playhere') return;
+    await handoff('playhere');
+    stopGame();
+    const st = frame.closest('.stage');
+    if (st && !st.querySelector('.popped')) {
+      const box = document.createElement('div'); box.className = 'gload popped'; box.style.setProperty('--c', '#8f6bff');
+      const inner = document.createElement('div'); inner.className = 'gl-in';
+      const b = document.createElement('b'); b.textContent = B.title + ' is playing in your other tab.';
+      const again = document.createElement('button'); again.type = 'button'; again.className = 'btn small'; again.textContent = 'Play here instead';
+      again.onclick = () => location.reload();
+      inner.append(b, again); box.append(inner); st.append(box);
+    }
+    bc.postMessage({ type: 'released', id: e.data.id });
+  };
+  function playHere() {
+    if (!bc) return location.reload();
+    const id = Math.random().toString(36).slice(2);
+    const go = () => { bc.onmessage = null; location.reload(); };
+    const t = setTimeout(go, 2000);
+    bc.onmessage = e => { if (e.data && e.data.type === 'released' && e.data.id === id) { clearTimeout(t); go(); } };
+    bc.postMessage({ type: 'playhere', id });
+  }
   const pop = document.getElementById('popBtn');
   if (pop) {
     pop.href = '/play/' + B.game + '/popout' + location.search;
     pop.addEventListener('click', () => {
       const st = frame.closest('.stage');
       if (!st || st.querySelector('.popped')) return;
-      frame.src = 'about:blank';
-      ready = false; gameOrigin = null;
       const box = document.createElement('div'); box.className = 'gload popped'; box.style.setProperty('--c', '#8f6bff');
       const inner = document.createElement('div'); inner.className = 'gl-in';
       const b = document.createElement('b'); b.textContent = B.title + ' is playing in its own tab.';
       const again = document.createElement('button'); again.type = 'button'; again.className = 'btn small'; again.textContent = 'Play here instead';
-      again.onclick = () => location.reload();
+      again.onclick = () => { again.disabled = true; playHere(); };
       inner.append(b, again); box.append(inner); st.append(box);
+      handoff('popout').then(stopGame);
     });
   }
   const fs = document.getElementById('fs');

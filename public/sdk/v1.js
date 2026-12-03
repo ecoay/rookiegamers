@@ -43,7 +43,19 @@
     if (m.re && pending.has(m.re)) { pending.get(m.re)(m.data); pending.delete(m.re); return; }
     if (m.type === 'auth') setAuth(m.data);
     if (m.type === 'audio') setMute('player', !!(m.data && m.data.muted));
+    if (m.type === 'handoff') handoff(m);
   });
+
+  // Handoff: the portal is about to stop this game (Pop out, Play here instead, or going to
+  // another game). It waits for the reply, at most about 1.5 seconds, then stops the frame either
+  // way. Hooks from rg.game.onBeforeHandoff run first, then any batched rg.data writes go out.
+  const handoffFns = [];
+  async function handoff(m) {
+    const info = { reason: (m.data && m.data.reason) || 'leave' };
+    await Promise.all(handoffFns.slice().map(fn => Promise.resolve().then(() => fn(info)).catch(err => console.error(err))));
+    try { await data.flush(); } catch (err) { /* best effort */ }
+    window.parent.postMessage({ rg: 1, type: 'handoff-done', data: { id: m.id } }, PORTAL);
+  }
 
   /* ---------- sound ---------- */
 
@@ -156,6 +168,10 @@
       S.playing = false; clearInterval(S.beat);
       return event('stop');
     },
+    // fn({ reason }) runs just before the portal stops the game; return a Promise to be waited on
+    // (about 1.5 seconds at most). reason is "popout", "playhere" or "navigate". Returns a
+    // function that stops listening.
+    onBeforeHandoff(fn) { if (typeof fn !== 'function') return () => {}; handoffFns.push(fn); return () => { const i = handoffFns.indexOf(fn); if (i >= 0) handoffFns.splice(i, 1); }; },
   };
   document.addEventListener('visibilitychange', () => {
     if (!S.play || !S.playing) return;
@@ -583,7 +599,7 @@
   };
   const wallet = { available: false, async get() { return null; } };
 
-  window.rg = { version: '1.7.0', portal: PORTAL, staging: STAGING, init, game, user, scores, friends: friendsApi, level, fame, promo, share, data, invite, store: storeApi, guild, ads, audio, wallet,
+  window.rg = { version: '1.8.0', portal: PORTAL, staging: STAGING, init, game, user, scores, friends: friendsApi, level, fame, promo, share, data, invite, store: storeApi, guild, ads, audio, wallet,
     get mode() { return S.mode; } };
   if (SCRIPT && SCRIPT.dataset.game) init({ game: SCRIPT.dataset.game });
 })();

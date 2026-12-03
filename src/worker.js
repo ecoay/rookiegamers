@@ -94,6 +94,8 @@ async function handle(req, env, ctx) {
 
   try {
     if (path.startsWith('/api/twitch-bot/')) return twitchBotRoute(req, env, DB, url);
+    // Short link for streamers: sign in, link Twitch if needed, then add the bot.
+    if (path === '/twitch' || path === '/twitch/bot') return Response.redirect(url.origin + '/api/twitch-bot/authorize?role=channel', 302);
     const text = (body, type = 'text/plain') => new Response(body, { headers: { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'public, max-age=600' } });
     if (path === '/robots.txt') return text(ROBOTS_TXT);
     if (path === '/ads.txt') return text(adsTxt(env));

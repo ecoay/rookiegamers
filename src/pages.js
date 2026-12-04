@@ -274,7 +274,9 @@ async function streamBotPanels(DB, env, p, have) {
       : linked ? `<a class="btn small" href="${start}">Connect my ${bot.name} channel</a>`
       : canLink ? `<a class="btn small" href="/auth/${id}?next=${encodeURIComponent(start)}">Link ${bot.name} and connect</a>`
       : `<p class="muted">${bot.name} linking opens soon.</p>`;
-    out.push(`<div class="panel" id="${id}-bot"><h3>Streaming on ${bot.name}?</h3><p class="muted">${bot.blurb}</p>${action}</div>`);
+    // TikTok LIVE chat names people by handle: typing the code from this button in LIVE chat links the handle to this profile.
+    const link = id === 'tiktok' && linked ? `<p class="muted">Playing from a TikTok LIVE chat? Get a code, then type <b>!link</b> and the code in that chat so your handle is you.</p><button class="btn ghost small" type="button" onclick="fetch('/api/tiktok-bot/link-code',{method:'POST'}).then(r=>r.json()).then(d=>{this.nextElementSibling.textContent=d.code?(d.linked?'Linked as @'+d.linked+'. ':'')+'Type in the LIVE chat: '+d.command+' (15 minutes)':(d.error||'Try again.')})">Get my link code</button><p class="muted"></p>` : '';
+    out.push(`<div class="panel" id="${id}-bot"><h3>Streaming on ${bot.name}?</h3><p class="muted">${bot.blurb}</p>${action}${link}</div>`);
   }
   return out.join('');
 }

@@ -18,6 +18,7 @@ It runs on Cloudflare: one Worker, one D1 database and one R2 bucket.
 | Developer API | `src/dev.js` (`/api/dev`) | API keys, create and edit games, upload builds to R2, publishing checks, publish, stats, server keys |
 | MCP server | `src/mcp.js` (`/mcp`), `src/oauth.js` | The developer API as MCP tools, plus the SDK docs and a starter game. One server for Claude, ChatGPT, Grok, Claude Code, Codex and any other MCP client. AI apps sign in with OAuth (`/oauth/*`); API keys still work. Store listing steps: `integrations/STORES.md` |
 | CLI | `public/rg.mjs` (served at `/rg.mjs`) | `init`, `create`, `deploy`, `publish`, `games`, `stats`, `server-key`. No dependencies |
+| TikTok LIVE listener | `services/tiktok-live-listener/` | Standalone Node service (unofficial `tiktok-live-connector`) that forwards TikTok LIVE chat, gifts and status, signed, to `/api/tiktok-bot/events`. See its README |
 | Integrations | `integrations/`, `.claude-plugin/` | Claude Code plugin (MCP server, skill, `/rg-publish`), Codex config and `AGENTS.md`, Grok remote-MCP setup and script |
 | Docs | `docs/SDK.md` | One source for `/docs`, the `get_sdk_docs` tool and the agent skills |
 

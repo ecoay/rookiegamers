@@ -13,6 +13,7 @@ import { siteURL, contentType, previewSig } from './dev.js';
 import { stripeWebhook, moneyPage } from './money-api.js';
 import { monthlyMoney } from './money.js';
 import { drainTwitchQueue, twitchBotRoute } from './twitch-bot.js';
+import { drainStreamBots, streamBotRoute } from './stream-bots.js';
 import { ROBOTS_TXT, LLMS_TXT, LLMS_FULL_TXT } from './seo/files.js';
 import { liveCatalog, sitemapXML, llmsGameLines, llmsFullGameLines, adsTxt } from './seo/dynamic.js';
 
@@ -94,6 +95,7 @@ async function handle(req, env, ctx) {
 
   try {
     if (path.startsWith('/api/twitch-bot/')) return twitchBotRoute(req, env, DB, url);
+    if (path.startsWith('/api/kick-bot/') || path.startsWith('/api/tiktok-bot/')) return streamBotRoute(req, env, DB, url);
     // Short link for streamers: sign in, link Twitch if needed, then add the bot.
     if (path === '/twitch' || path === '/twitch/bot') return Response.redirect(url.origin + '/api/twitch-bot/authorize?role=channel', 302);
     const text = (body, type = 'text/plain') => new Response(body, { headers: { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'public, max-age=600' } });
@@ -182,6 +184,8 @@ export default {
     if (event.cron === "* * * * *") {
       const DB = await Promise.resolve(db(env));
       ctx.waitUntil(drainTwitchQueue(env, DB));
+      // Kick and TikTok: refresh stored tokens, play queued actions, post Kick snipe lines.
+      ctx.waitUntil(drainStreamBots(env, DB).catch(err => console.warn('stream bots', err.message)));
       return;
     }
     const DB = await Promise.resolve(db(env)).catch(() => null);

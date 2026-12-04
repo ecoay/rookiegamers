@@ -254,6 +254,31 @@ async function twitchBotPanel(DB, env, p, have) {
   return `<div class="panel" id="twitch-bot"><h3>Streaming on Twitch?</h3><p class="muted">Add Rookie Gamers Bot to your channel. When you stream a RookieGamers game, you show up live on RookieGamers and the bot posts game moments in your chat.</p>${action}</div>`;
 }
 
+// Streamers on Kick and TikTok: connect the channel to Rookie Gamers Bot (stream-bots.js). Like
+// Twitch, the channel must be the account linked here; linking chains straight into connecting.
+const STREAM_BOTS = {
+  kick: { name: 'Kick', on: env => env.KICK_CLIENT_ID && env.KICK_CLIENT_SECRET && env.STREAM_TOKEN_KEY,
+    blurb: 'Add Rookie Gamers Bot to your Kick channel. Viewers join Buy Your Friends with !addme, your gifts and commands can snipe or pump them, and the bot posts game moments in your chat.' },
+  tiktok: { name: 'TikTok', on: env => env.TIKTOK_CLIENT_ID && env.TIKTOK_CLIENT_SECRET && env.STREAM_TOKEN_KEY,
+    blurb: 'Connect your TikTok account for TikTok LIVE. Viewers join Buy Your Friends with !addme in your LIVE chat, and your gifts and commands can snipe or pump them.' },
+};
+async function streamBotPanels(DB, env, p, have) {
+  const out = [];
+  for (const [id, bot] of Object.entries(STREAM_BOTS)) {
+    if (!bot.on(env)) continue;
+    const start = `/api/${id}-bot/authorize?role=channel`;
+    const linked = have.has(id) ? await DB.prepare('SELECT subject FROM identities WHERE player_id = ? AND provider = ?').bind(p.id, id).first() : null;
+    const on = linked ? await DB.prepare('SELECT 1 AS x FROM stream_bot_channels WHERE platform = ? AND id = ?').bind(id, linked.subject).first() : null;
+    const canLink = providers(env).social.some(x => x.id === id);
+    const action = on ? `<p class="ok">Your ${bot.name} channel is connected.</p><a class="btn ghost small" href="${start}">Reconnect</a>`
+      : linked ? `<a class="btn small" href="${start}">Connect my ${bot.name} channel</a>`
+      : canLink ? `<a class="btn small" href="/auth/${id}?next=${encodeURIComponent(start)}">Link ${bot.name} and connect</a>`
+      : `<p class="muted">${bot.name} linking opens soon.</p>`;
+    out.push(`<div class="panel" id="${id}-bot"><h3>Streaming on ${bot.name}?</h3><p class="muted">${bot.blurb}</p>${action}</div>`);
+  }
+  return out.join('');
+}
+
 // Gems, the invite link, referrals and linked networks, on your own profile.
 async function myGrowth(DB, env, p) {
   const prov = providers(env).social;
@@ -268,6 +293,7 @@ async function myGrowth(DB, env, p) {
 <p class="muted small">${refs.joined} joined · ${refs.played} played and paid out</p></div>
 <div class="panel"><h3>Linked accounts</h3>${prov.length ? `<ul class="links">${prov.map(x => `<li${x.id === 'scenespot' ? ' class="featured"' : ''}><span>${esc(x.name)}${x.id === 'scenespot' ? ' <span class="x2">2× gems</span>' : ''}</span>${have.has(x.id) ? '<span class="ok">Linked</span>' : `<a class="btn small${x.id === 'scenespot' ? ' gold' : ''}" href="/auth/${esc(x.route)}?next=/u/${esc(p.id)}">Link, +${linkGems(x.id)} ${GEM}</a>`}</li>`).join('')}</ul>` : '<p class="muted">Linking social accounts opens soon.</p>'}</div>
 ${await twitchBotPanel(DB, env, p, have)}
+${await streamBotPanels(DB, env, p, have)}
 ${history.length ? `<div class="panel"><h3>Recent gems</h3><ul class="links">${history.map(h => `<li><span>${esc((REASONS[h.reason] || (() => h.reason))(h))}<br><span class="muted small">${new Date(h.at).toISOString().slice(0, 10)}</span></span><span class="gems">+${h.amount}</span></li>`).join('')}</ul></div>` : ''}</div>`;
 }
 

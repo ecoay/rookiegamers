@@ -320,7 +320,7 @@ Publishing runs quick checks first: an `index.html` exists, it loads the SDK, it
 
 **Your first game is reviewed.** RookieGamers plays every developer's first game before it goes live. Publishing it answers `{ "live": false, "pending": true }` (HTTP 202) and the game waits in the review queue, usually a day or two. If it's approved, it goes live and so does everything after: your later games and updates go live as soon as they pass the checks. If it isn't, `GET /api/dev/games` shows `status: "rejected"` and the reason in `review.note`; fix it and publish again. Each game's `status` is `live`, `pending`, `rejected` or `draft`. While a build waits for review it can't be changed, so upload a new version if you need to fix something.
 
-**Game studios.** Credit your games to a studio with its own name, logo, website and about text. Game pages and cards show the studio logo next to your developer name and link to the studio's page. Make one on `/dev`, through the MCP server (`save_studio`), or with the API below, then set `studio` on each game.
+**Game studios.** Credit your games to a studio with its own name, icon, website and bio. Game pages and cards show the studio icon next to your developer name and link to the studio's page. The studio page also lists your games on other sites (they open off RookieGamers) and your team: RookieGamers players you pick, each with a role. Make one on `/dev`, through the MCP server (`save_studio`, `add_studio_member`), or with the API below, then set `studio` on each game. A studio can also have its own domain (like `fishtart.com`) that shows its studio page; ask RookieGamers to attach it.
 
 Ways to publish, all with the same powers:
 
@@ -339,7 +339,10 @@ All calls take `Authorization: Bearer rgk_...` (make a key at `rookiegamers.com/
 | `PATCH /api/dev/games/<slug>` | Change any of those fields |
 | `PUT /api/dev/games/<slug>/cover` | Upload cover art (raw PNG, JPEG, WebP, GIF or AVIF body, up to 5 MB). Covers show at 16:9, so 1280 by 720 is ideal |
 | `GET /api/dev/studios` | Your game studios |
-| `POST /api/dev/studios` | Create or update a studio: `{ slug, name, url, bio }`. Its page is `rookiegamers.com/studio/<slug>` |
+| `POST /api/dev/studios` | Create or update a studio: `{ slug, name, url, bio, links: [{ title, url, blurb }] }`. Its page is `rookiegamers.com/studio/<slug>` |
+| `GET /api/dev/studios/players?q=<name>` | Find players by name (or profile link) for your team |
+| `POST /api/dev/studios/<slug>/team` | Add a player to the team or change their role: `{ player, role }` |
+| `DELETE /api/dev/studios/<slug>/team/<player id>` | Take a player off the team (players can also leave from their profile) |
 | `PUT /api/dev/studios/<slug>/logo` | Upload the studio logo (raw image body, square, up to 5 MB) |
 | `DELETE /api/dev/studios/<slug>` | Delete a studio (its games go back to showing your developer name) |
 | `PUT /api/dev/games/<slug>/builds/<version>/files/<path>` | Upload one file of a build (raw body) |

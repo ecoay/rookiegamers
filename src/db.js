@@ -78,6 +78,9 @@ const SCHEMA = [
   // their games' pages. A developer owns the studios they make; admins can edit any of them.
   `CREATE TABLE IF NOT EXISTS studios (slug TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id TEXT, logo TEXT, url TEXT, bio TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS studios_owner ON studios(owner_id)`,
+  // A studio's team: RookieGamers players the studio picked, each with a role ("Lead artist").
+  `CREATE TABLE IF NOT EXISTS studio_team (studio TEXT NOT NULL, player_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', added_at INTEGER NOT NULL, PRIMARY KEY (studio, player_id))`,
+  `CREATE INDEX IF NOT EXISTS studio_team_player ON studio_team(player_id)`,
   `CREATE TABLE IF NOT EXISTS developers (player_id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS dev_invites (code TEXT PRIMARY KEY, note TEXT, used_by TEXT, created_at INTEGER NOT NULL)`,
   // API keys for the developer API, the CLI and the MCP server. Only the hash is stored.
@@ -140,6 +143,11 @@ const COLUMNS = [
   'ALTER TABLE games ADD COLUMN review_at INTEGER',
   // The game studio a game is credited to (studios.slug). Null shows only the developer name.
   'ALTER TABLE games ADD COLUMN studio TEXT',
+  // links: JSON list of the studio's games off RookieGamers ({ title, url, blurb }), shown on its page.
+  // domain: the studio's own domain (like fishtart.com), set by an admin once it is attached to this
+  // Worker in Cloudflare; visiting it shows the studio page.
+  "ALTER TABLE studios ADD COLUMN links TEXT NOT NULL DEFAULT '[]'",
+  'ALTER TABLE studios ADD COLUMN domain TEXT',
   // social_accounts: the game is built on players' social accounts (like Buy Your Friends), so its
   // player tokens list the networks they linked (ids and handles only). Off by default.
   'ALTER TABLE games ADD COLUMN social_accounts INTEGER NOT NULL DEFAULT 0',
@@ -149,6 +157,7 @@ export async function migrate(DB) {
   await DB.batch(SCHEMA.map(s => DB.prepare(s)));
   for (const c of COLUMNS) { try { await DB.prepare(c).run(); } catch (e) { if (!/duplicate column/i.test(String(e && e.message))) throw e; } }
   await DB.prepare('CREATE INDEX IF NOT EXISTS players_referred ON players(referred_by)').run();
+  await DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS studios_domain ON studios(domain)').run();
   await migrateMoney(DB);
   // Developers who already have a live game were approved before the review queue existed.
   await DB.prepare('UPDATE developers SET approved_at = created_at WHERE approved_at IS NULL AND player_id IN (SELECT owner_id FROM games WHERE live = 1 AND owner_id IS NOT NULL)').run();

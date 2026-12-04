@@ -255,23 +255,61 @@
 
   // Keep the side boards current after a round, without reloading the page.
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  async function refreshBoards() {
-    for (const [id, board] of [['bm', 'monthly'], ['ba', 'alltime']]) {
-      try {
-        const r = await fetch('/api/v1/scores/' + B.game + '?limit=10&board=' + board);
-        if (!r.ok) continue;
-        const rows = (await r.json()).rows;
-        if (!rows.length) continue;
-        document.getElementById(id).innerHTML = '<ol class="board">' + rows.map(x => '<li class="top' + x.rank + '"><span class="n">' + x.rank + '</span><span class="who"><a href="/u/' + esc(x.player.id) + '">' + esc(x.player.name) + '</a>' + (x.player.title ? '<small>' + esc(x.player.title) + '</small>' : '') + '</span><span class="s">' + Number(x.score).toLocaleString('en-US') + '</span></li>').join('') + '</ol>';
-      } catch (e) { /* keep the old board */ }
-    }
+  // Big scores, short: 291K, 4.5M, 9.19T. A copy of shortScore in src/short.js (this file is a
+  // plain script); test/short.test.js checks the two agree.
+  const UNITS = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi'];
+  function shortScore(value) {
+    const n = Math.trunc(Number(value));
+    if (!Number.isFinite(n)) return '0';
+    if (n < 0) return '-' + shortScore(-n);
+    if (n < 10000) return n.toLocaleString('en-US');
+    const s = String(n);
+    const tier = Math.floor((s.length - 1) / 3);
+    if (s.includes('e') || tier >= UNITS.length) return n.toExponential(2);
+    const whole = s.length - tier * 3;
+    const part = s.slice(whole, 3).replace(/0+$/, '');
+    return s.slice(0, whole) + (part ? '.' + part : '') + UNITS[tier];
   }
-  setInterval(() => { if (document.visibilityState === 'visible') refreshBoards(); }, 60000);
+  function scoreHtml(value) {
+    const short = shortScore(value), full = Math.trunc(Number(value) || 0).toLocaleString('en-US');
+    return short === full ? short : '<span title="' + full + '">' + short + '</span>';
+  }
+  // Only the board on screen is fetched. When it comes back looking the same (short numbers move
+  // less often than full ones), the page is left alone and the next check waits longer, up to 5
+  // minutes; a change, a finished round or a tab switch brings it back to every minute.
+  const BOARDS = { m: ['bm', 'monthly'], a: ['ba', 'alltime'] };
+  const shown = {}, fetchedAt = {};
+  let tab = 'm', wait = 60000, timer = 0;
+  async function refreshBoard(key) {
+    const [id, board] = BOARDS[key];
+    fetchedAt[key] = Date.now();
+    try {
+      const r = await fetch('/api/v1/scores/' + B.game + '?limit=10&board=' + board);
+      if (!r.ok) return false;
+      const rows = (await r.json()).rows;
+      if (!rows.length) return false;
+      const html = '<ol class="board">' + rows.map(x => '<li class="top' + x.rank + '"><span class="n">' + x.rank + '</span><span class="who"><a href="/u/' + esc(x.player.id) + '">' + esc(x.player.name) + '</a>' + (x.player.title ? '<small>' + esc(x.player.title) + '</small>' : '') + '</span><span class="s">' + scoreHtml(x.score) + '</span></li>').join('') + '</ol>';
+      if (html === shown[key]) return false;
+      shown[key] = html;
+      document.getElementById(id).innerHTML = html;
+      return true;
+    } catch (e) { return false; /* keep the old board */ }
+  }
+  function schedule(ms) { clearTimeout(timer); timer = setTimeout(tick, ms); }
+  async function tick() {
+    if (document.visibilityState !== 'visible') return schedule(wait);
+    wait = (await refreshBoard(tab)) ? 60000 : Math.min(wait * 2, 300000);
+    schedule(wait);
+  }
+  function refreshBoards() { wait = 60000; schedule(0); }
+  schedule(wait);
 
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
     document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
     document.getElementById('bm').hidden = b.dataset.b !== 'm';
     document.getElementById('ba').hidden = b.dataset.b !== 'a';
+    tab = b.dataset.b === 'a' ? 'a' : 'm';
+    if (!fetchedAt[tab] || Date.now() - fetchedAt[tab] > 60000) refreshBoards();
   });
   // The sound button. The portal can't reach into another site's frame to silence it, so it
   // tells the game, and the SDK passes it on (rg.audio.onChange). Remembered on this browser.

@@ -1,5 +1,6 @@
 import { befriend } from './friends.js';
 import { now, newId, DAY, getPlayer, cleanText } from './db.js';
+import { shortScore } from './short.js';
 
 // Word of mouth: share links, referrals and gems.
 //
@@ -74,7 +75,7 @@ export async function referralStats(DB, pid) {
 export function shareText(g, { score, text } = {}) {
   const own = cleanText(text, 200);
   if (own) return own;
-  if (Number.isFinite(score) && score > 0) return `I scored ${Number(score).toLocaleString('en-US')} in ${g.title}. Can you beat it?`;
+  if (Number.isFinite(score) && score > 0) return `I scored ${shortScore(score)} in ${g.title}. Can you beat it?`;
   return `Come play ${g.title} with me on RookieGamers.`;
 }
 

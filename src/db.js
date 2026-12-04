@@ -26,6 +26,14 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS stream_bot_receipts (platform TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL,
     PRIMARY KEY (platform, id))`,
   `CREATE INDEX IF NOT EXISTS stream_bot_receipts_at ON stream_bot_receipts(at)`,
+  // TikTok LIVE feeds name people by handle and numeric id, not by Login Kit open_id. A viewer proves a handle is
+  // theirs by typing a one-time code (made on their signed-in profile) in LIVE chat; the link maps it to their open_id.
+  `CREATE TABLE IF NOT EXISTS stream_bot_tiktok_links (tiktok_user_id TEXT PRIMARY KEY, unique_id TEXT NOT NULL,
+    open_id TEXT NOT NULL, player_id TEXT, created_at INTEGER NOT NULL)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS stream_bot_tiktok_links_handle ON stream_bot_tiktok_links(unique_id)`,
+  `CREATE INDEX IF NOT EXISTS stream_bot_tiktok_links_open ON stream_bot_tiktok_links(open_id)`,
+  `CREATE TABLE IF NOT EXISTS stream_bot_link_codes (hash TEXT PRIMARY KEY, player_id TEXT NOT NULL, open_id TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS stream_bot_link_codes_player ON stream_bot_link_codes(player_id)`,
   `CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, name TEXT NOT NULL, hue INTEGER NOT NULL DEFAULT 0, email TEXT UNIQUE,
     xp INTEGER NOT NULL DEFAULT 0, title TEXT, adult_at INTEGER, gems INTEGER NOT NULL DEFAULT 0, referred_by TEXT, ref_paid INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)`,

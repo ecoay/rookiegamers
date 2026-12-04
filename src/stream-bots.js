@@ -330,6 +330,56 @@ export async function verifyTikTok(header, raw, secret, now = Date.now()) {
   return crypto.subtle.verify('HMAC', key, sig, enc.encode(parts.t + '.' + raw));
 }
 
+// TikTok LIVE feeds (unofficial) name people by handle and numeric TikTok id, not by the Login Kit open_id that
+// Buy Your Friends keys players on. A viewer links the two by typing a one-time code in LIVE chat: the code is made
+// on their signed-in profile (POST /api/tiktok-bot/link-code), so it is bound to their linked TikTok open_id, and the
+// chat line arrives through the signed receiver. A client-supplied open_id is never needed (and, from a receiver that
+// does send one, it is taken as is).
+const LINK_CMD = /^!link\s+([a-z0-9]{8})$/i;
+const LINK_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const LINK_MINUTES = 15;
+const handleOf = v => { const h = String(v ?? '').trim().replace(/^@/, '').toLowerCase(); return /^[a-z0-9_.]{1,48}$/.test(h) ? h : null; };
+const numericId = v => { const id = String(v ?? ''); return /^\d{1,24}$/.test(id) ? id : null; };
+const LINK_HELP = 'Link your TikTok to play: sign in at rookiegamers.com, open your profile, press "Get my link code", then type !link and the code here.';
+
+async function linkedOpenId(DB, user) {
+  const id = numericId(user?.tiktok_user_id);
+  if (id) return (await DB.prepare('SELECT open_id FROM stream_bot_tiktok_links WHERE tiktok_user_id = ?').bind(id).first())?.open_id ?? null;
+  return null; // a handle alone is not an identity: handles change hands
+}
+
+/** POST /api/tiktok-bot/link-code: a one-time code for the signed-in player who linked TikTok. */
+async function linkCode(req, env, DB, url) {
+  const origin = req.headers.get('origin');
+  if (origin && origin !== url.origin) return json({ error: 'Forbidden' }, 403);
+  const player = await sessionPlayer(DB, req);
+  if (!player) return json({ error: 'Sign in first.' }, 401);
+  const open = await linkedSubject(DB, player, 'tiktok');
+  if (!open) return json({ error: 'Link TikTok to your Rookie Gamers profile first.' }, 409);
+  const current = await DB.prepare('SELECT unique_id FROM stream_bot_tiktok_links WHERE open_id = ?').bind(open).first();
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => LINK_ALPHABET[b % LINK_ALPHABET.length]).join('');
+  await DB.prepare('DELETE FROM stream_bot_link_codes WHERE player_id = ? OR expires_at < ?').bind(player, Date.now()).run();
+  const expiresAt = Date.now() + LINK_MINUTES * 60000;
+  await DB.prepare('INSERT INTO stream_bot_link_codes (hash, player_id, open_id, expires_at) VALUES (?, ?, ?, ?)')
+    .bind(await sha256(code), player, open, expiresAt).run();
+  return json({ code, command: '!link ' + code, expiresAt, linked: current?.unique_id ?? null });
+}
+
+/** "!link CODE" in LIVE chat: bind the sender's TikTok id and handle to the code owner's open_id. */
+async function tiktokLink(DB, code, user) {
+  const id = numericId(user?.tiktok_user_id);
+  const handle = handleOf(user?.unique_id);
+  if (!id || !handle) return 'Could not read your TikTok id, so the link failed.';
+  const row = await DB.prepare('DELETE FROM stream_bot_link_codes WHERE hash = ? AND expires_at > ? RETURNING player_id, open_id')
+    .bind(await sha256(code.toUpperCase()), Date.now()).first();
+  if (!row) return 'That link code is invalid or expired. Get a new one on your Rookie Gamers profile.';
+  // One handle per open_id, one open_id per handle and TikTok id: a rename or a new account replaces the old row.
+  await DB.prepare('DELETE FROM stream_bot_tiktok_links WHERE open_id = ? OR unique_id = ? OR tiktok_user_id = ?').bind(row.open_id, handle, id).run();
+  await DB.prepare('INSERT INTO stream_bot_tiktok_links (tiktok_user_id, unique_id, open_id, player_id, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, handle, row.open_id, row.player_id, Date.now()).run();
+  return `Linked @${handle} to your Rookie Gamers profile.`;
+}
+
 async function tiktokEvents(req, env, DB) {
   const raw = await req.text();
   if (raw.length > 32768) return json({ error: 'Too large' }, 413);
@@ -339,17 +389,45 @@ async function tiktokEvents(req, env, DB) {
     body = JSON.parse(raw);
     content = typeof body.content === 'string' ? JSON.parse(body.content) : body.content;
   } catch { return json({ error: 'Invalid JSON' }, 400); }
-  const channel = body?.user_openid;
   const eventId = content?.event_id;
-  if (!opaque(channel) || !opaque(eventId) || !['live.comment', 'live.gift', 'live.status'].includes(body.event)) return json({ ok: true, reply: null });
+  if (!opaque(eventId) || !['live.comment', 'live.gift', 'live.status'].includes(body.event)) return json({ ok: true, reply: null });
+  const text = body.event === 'live.comment' ? String(content?.comment?.text ?? '').trim() : '';
+  // !link works in any room the receiver listens to, before the room's streamer is known.
+  const link = LINK_CMD.exec(text);
+  if (link) {
+    if (!await firstReceipt(DB, 'tiktok', eventId)) return json({ ok: true, duplicate: true, reply: null });
+    return json({ ok: true, reply: await tiktokLink(DB, link[1], content.user), replyTo: eventId });
+  }
+  // The room's streamer: the Login Kit open_id the receiver names, or the room's handle linked with !link.
+  let channel = body?.user_openid;
+  if (!opaque(channel)) {
+    const host = handleOf(body?.user_unique_id);
+    channel = host ? (await DB.prepare('SELECT open_id FROM stream_bot_tiktok_links WHERE unique_id = ?').bind(host).first())?.open_id : null;
+  }
+  if (!opaque(channel)) return json({ ok: false, error: 'Channel is not linked on Rookie Gamers' }, 404);
   const registered = await DB.prepare("SELECT 1 AS x FROM stream_bot_channels WHERE platform = 'tiktok' AND id = ?").bind(channel).first();
   if (!registered) return json({ ok: false, error: 'Channel is not connected on Rookie Gamers' }, 404);
-  if (body.event === 'live.comment' && !COMMANDS.includes(String(content?.comment?.text ?? '').trim().toLowerCase())) return json({ ok: true, reply: null });
+  if (body.event === 'live.comment' && !COMMANDS.includes(text.toLowerCase())) return json({ ok: true, reply: null });
+  // Viewers: a receiver that knows the open_id sends it; a LIVE feed sends the TikTok id, mapped by !link.
+  if (body.event !== 'live.status' && !opaque(content?.user?.open_id)) {
+    const open = await linkedOpenId(DB, content?.user);
+    if (!open) return json({ ok: true, reply: body.event === 'live.comment' ? LINK_HELP : null, replyTo: eventId, unlinked: true });
+    content = { ...content, user: { ...content.user, open_id: open } };
+  }
+  body = { ...body, user_openid: channel, content };
   if (!await firstReceipt(DB, 'tiktok', eventId)) return json({ ok: true, duplicate: true, reply: null });
   if (body.event === 'live.status' && typeof content?.live?.is_live === 'boolean') {
     await DB.prepare("UPDATE stream_bot_channels SET live = ?, updated_at = ? WHERE platform = 'tiktok' AND id = ?").bind(content.live.is_live ? 1 : 0, Date.now(), channel).run();
   }
-  const result = await relayToByf(env, DB, { type: 'event', platform: 'tiktok', body });
+  let result;
+  try {
+    result = await relayToByf(env, DB, { type: 'event', platform: 'tiktok', body });
+  } catch (err) {
+    // The receipt is only a record of events that got through: forget it so the receiver's retry is not dropped as a duplicate.
+    await DB.prepare("DELETE FROM stream_bot_receipts WHERE platform = 'tiktok' AND id = ?").bind(eventId).run();
+    console.warn('tiktok relay', err.message);
+    return json({ ok: false, error: 'Relay failed, retry' }, 502);
+  }
   return json({ ok: true, reply: result?.reply ?? null, replyTo: result?.replyTo ?? null });
 }
 
@@ -389,6 +467,7 @@ export async function streamBotRoute(req, env, DB, url) {
   if (!m) return json({ error: 'Not found' }, 404);
   const [, platform, path] = m;
   if (!credentials(env, platform) || !env.STREAM_TOKEN_KEY) return json({ error: `${platform === 'kick' ? 'Kick' : 'TikTok'} bot is not configured.` }, 503);
+  if (platform === 'tiktok' && path === '/link-code' && req.method === 'POST') return linkCode(req, env, DB, url);
   if (path === '/status' && req.method === 'GET') {
     return json({ ready: platform === 'tiktok' ? Boolean(env.TIKTOK_LIVE_SECRET) : Boolean(await kickBotId(DB)) });
   }

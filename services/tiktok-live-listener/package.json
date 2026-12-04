@@ -1,0 +1,20 @@
+{
+  "name": "rookiegamers-tiktok-live-listener",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Long-lived TikTok LIVE listener that forwards chat, gifts and live status to Rookie Gamers (POST /api/tiktok-bot/events).",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "tiktok-live-connector": "2.5.0"
+  },
+  "devDependencies": {
+    "tiktok-live-proto": "0.2.4"
+  }
+}

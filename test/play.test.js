@@ -147,3 +147,27 @@ test('only the portal features games, and featured games lead the home page', as
   assert.equal((await getGame(DB, 'race')).featured_at, null);
   assert.doesNotMatch(homePage({ me: null, games: await frontPage(DB), site: env.SITE_URL }), /data-cat="featured"/);
 });
+
+test('server scores take net worths in the trillions, up to the largest safe integer', async () => {
+  const DB = await setup();
+  const g = await getGame(DB, 'dodge');
+  const a = await createPlayer(DB, { name: 'a' }), b = await createPlayer(DB, { name: 'b' });
+  assert.equal((await submitScore(DB, g, a, 971805364862, { trusted: true })).best, 971805364862);
+  const big = await submitScore(DB, g, a, 8187396152331, { trusted: true });
+  assert.equal(big.status, 200);
+  assert.equal(big.best, 8187396152331);
+  assert.equal((await submitScore(DB, g, b, Number.MAX_SAFE_INTEGER, { trusted: true })).best, Number.MAX_SAFE_INTEGER);
+  assert.equal((await topScores(DB, g, 'all'))[0].score, Number.MAX_SAFE_INTEGER);
+  // Past 2^53 a number can't be stored exactly, so it is refused, not rounded.
+  assert.equal((await submitScore(DB, g, a, 2 ** 53, { trusted: true })).status, 400);
+  assert.equal((await submitScore(DB, g, a, 1e20, { trusted: true })).status, 400);
+});
+
+test('sum boards stop at the largest safe integer', async () => {
+  const DB = await setup();
+  await DB.prepare(`UPDATE games SET score_mode = 'sum' WHERE slug = 'dodge'`).run();
+  const g = await getGame(DB, 'dodge');
+  const a = await createPlayer(DB, { name: 'a' });
+  await submitScore(DB, g, a, Number.MAX_SAFE_INTEGER - 5, { trusted: true });
+  assert.equal((await submitScore(DB, g, a, 100, { trusted: true })).best, Number.MAX_SAFE_INTEGER);
+});

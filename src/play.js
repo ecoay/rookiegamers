@@ -6,7 +6,9 @@ import { playGems } from './icons.js';
 
 const MAX_PLAY_MS = 4 * 3600 * 1000;
 const BROWSER_GAP = 5000;        // a browser can submit a score once every 5 seconds per game
-const MAX_SCORE = 1e12;
+// The largest whole number JS reads back exactly (2^53 - 1). D1 stores 64-bit integers, but
+// workers read them as JS numbers, so anything bigger would come back rounded.
+const MAX_SCORE = Number.MAX_SAFE_INTEGER;
 const XP_PER_MINUTE = 2, XP_PER_SCORE = 5, XP_PER_DAY_CAP = 300;
 const NEW_RELEASE = 14 * DAY;
 
@@ -53,7 +55,7 @@ async function addXP(DB, pid, xp) {
 // trusted = reported by the game's own server with its secret key.
 export async function submitScore(DB, game, playerId, rawScore, { trusted }) {
   const score = Math.round(Number(rawScore));
-  if (!Number.isFinite(score) || score < 0 || score > MAX_SCORE) return { status: 400, error: 'Scores are whole numbers from 0 up.' };
+  if (!Number.isSafeInteger(score) || score < 0 || score > MAX_SCORE) return { status: 400, error: 'Scores are whole numbers from 0 up to 9,007,199,254,740,991.' };
   if (game.score_mode === 'sum' && !trusted) return { status: 403, error: 'This game\'s board only takes scores from its server.' };
   if (!trusted) {
     if (game.max_score != null && score > game.max_score) return { status: 400, error: 'That score is over this game\'s limit.' };
@@ -63,7 +65,7 @@ export async function submitScore(DB, game, playerId, rawScore, { trusted }) {
   }
   const m = monthKey(), t = now();
   const better = game.score_order === 'asc' ? 'MIN' : 'MAX';
-  const update = game.score_mode === 'sum' ? 'score = score + excluded.score, at = excluded.at'
+  const update = game.score_mode === 'sum' ? `score = MIN(score + excluded.score, ${MAX_SCORE}), at = excluded.at`
     : `score = ${better}(score, excluded.score), at = CASE WHEN excluded.score ${game.score_order === 'asc' ? '<' : '>'} score THEN excluded.at ELSE at END`;
   const stmt = month => DB.prepare(`INSERT INTO scores (game, month, player_id, score, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (game, month, player_id) DO UPDATE SET ${update}`)
     .bind(game.slug, month, playerId, score, t);

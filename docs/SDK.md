@@ -125,7 +125,7 @@ Every game has a monthly board and an all-time board.
 | `rg.scores.top({ board, limit, month, friends })` | `{ ok, rows: [{ rank, player: { id, name, title }, score }] }`. `friends: true` ranks only the player and their friends |
 | `rg.scores.mine({ board })` | `{ ok, rank, score }` for the signed-in player |
 
-`board` is `"monthly"` (default) or `"alltime"`. `month` is `"YYYY-MM"` for a past month. Scores are whole numbers. Each game sets whether higher or lower is better, and whether the board keeps each player's **best** score or adds up a **sum** of points.
+`board` is `"monthly"` (default) or `"alltime"`. `month` is `"YYYY-MM"` for a past month. Scores are whole numbers from 0 up to 9,007,199,254,740,991 (`Number.MAX_SAFE_INTEGER`); a bigger score is refused, and a `sum` board stops adding at that number. Each game sets whether higher or lower is better, and whether the board keeps each player's **best** score or adds up a **sum** of points.
 
 Scores from the browser have limits: one submit every 5 seconds per player, and an optional maximum score set by the developer. Browser games can't be fully cheat-proof. For a game with a server, report scores from the server instead (see below).
 

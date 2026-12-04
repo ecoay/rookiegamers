@@ -282,6 +282,11 @@ export async function apiPortal(req, env, DB, url) {
     const r = b.frame !== undefined ? await equipFrame(DB, pid, String(b.frame || '')) : await equipIcon(DB, pid, String(b.icon || ''));
     return json(r, r.status);
   }
+  // Leave a game studio's team (the studio added you on its page).
+  if (path === '/api/studios/leave' && method === 'POST') {
+    const b = await readJSON(req);
+    return json(await dev.removeTeamMember(DB, pid, String(b.studio || ''), pid));
+  }
   if (path === '/api/friends' && method === 'POST') {
     const b = await readJSON(req);
     const r = await friendAction(DB, pid, String(b.player || ''), String(b.action || 'add'));
@@ -366,6 +371,11 @@ export async function apiDev(req, env, DB, url, { admin = false } = {}) {
     if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})\/stats$/)) && method === 'GET') return json(await dev.stats(DB, pid, m[1], admin));
     // Game studios: a name, logo, website and about text that games are credited to.
     if (path === '/studios' && method === 'GET') return json({ studios: await dev.listStudios(DB, pid, admin) });
+    // The studio team: find players by name, then add (or re-role) or remove them.
+    if (path === '/studios/players' && method === 'GET') return json({ players: await dev.searchPlayers(DB, url.searchParams.get('q')) });
+    if ((m = path.match(/^\/studios\/([a-z0-9-]{1,32})\/team$/)) && method === 'GET') return json({ team: await dev.studioTeam(DB, m[1]) });
+    if ((m = path.match(/^\/studios\/([a-z0-9-]{1,32})\/team$/)) && method === 'POST') return json(await dev.addTeamMember(DB, pid, m[1], await readJSON(req), admin));
+    if ((m = path.match(/^\/studios\/([a-z0-9-]{1,32})\/team\/(p[a-f0-9]{20})$/)) && method === 'DELETE') return json(await dev.removeTeamMember(DB, pid, m[1], m[2], admin));
     if (path === '/studios' && method === 'POST') return json({ studio: await dev.saveStudio(DB, pid, await readJSON(req), admin) });
     if ((m = path.match(/^\/studios\/([a-z0-9-]{1,32})$/)) && method === 'DELETE') return json(await dev.deleteStudio(DB, pid, m[1], admin));
     if ((m = path.match(/^\/studios\/([a-z0-9-]{1,32})\/logo$/)) && method === 'PUT') {

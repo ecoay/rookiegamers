@@ -1,4 +1,4 @@
-import { now, newId, sha256, cleanText, safeJSON, getGame, gameView } from './db.js';
+import { now, newId, sha256, cleanText, safeJSON, getGame, gameView, publicPlayer } from './db.js';
 import { SLUG_RE, RESERVED } from './catalog.js';
 import { gameStats, topScores } from './play.js';
 
@@ -201,12 +201,50 @@ export async function putCover(DB, env, pid, slug, body, type, size, admin = fal
 
 export const STUDIO_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 export const getStudio = (DB, slug) => DB.prepare('SELECT * FROM studios WHERE slug = ?').bind(String(slug || '')).first();
-export const studioView = s => s && { slug: s.slug, name: s.name, logo: s.logo || null, url: s.url || null, bio: s.bio || '', owner: s.owner_id || null };
+export const studioView = s => s && { slug: s.slug, name: s.name, logo: s.logo || null, url: s.url || null, bio: s.bio || '', owner: s.owner_id || null,
+  links: safeJSON(s.links, []), domain: s.domain || null };
+export const MAX_STUDIO_LINKS = 12, MAX_TEAM = 50;
+const HTTPS_RE = /^https:\/\/[^\s"'<>]{1,300}$/;
+const DOMAIN_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+// The studio whose own domain this is (www. or not), or null.
+export function studioByDomain(DB, host) {
+  const h = String(host || '').toLowerCase().replace(/^www\./, '');
+  return DOMAIN_RE.test(h) ? DB.prepare('SELECT * FROM studios WHERE domain = ?').bind(h).first() : null;
+}
+
+// fishtart.com, https://www.fishtart.com/ and FishTart.com all mean fishtart.com.
+export function cleanDomain(d) {
+  const h = String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/?#].*$/, '').replace(/^www\./, '');
+  if (!h) return null;
+  if (!DOMAIN_RE.test(h)) fail(400, 'That doesn\'t look like a domain. Use one like fishtart.com.');
+  return h;
+}
+
+// Games of the studio's that live off RookieGamers: up to 12 of { title, url, blurb }.
+function cleanLinks(list) {
+  if (!Array.isArray(list)) fail(400, 'Send links as a list of { title, url, blurb }.');
+  const out = [];
+  for (const l of list) {
+    const title = cleanText(l && l.title, 60), url = String((l && l.url) || '').trim(), blurb = cleanText(l && l.blurb, 140);
+    if (!title && !url) continue;
+    if (!title) fail(400, 'Give each game link a title.');
+    if (!HTTPS_RE.test(url)) fail(400, `The link for "${title}" needs to be an https address.`);
+    out.push({ title, url, ...(blurb ? { blurb } : {}) });
+  }
+  if (out.length > MAX_STUDIO_LINKS) fail(400, `A studio can list up to ${MAX_STUDIO_LINKS} outside games.`);
+  return out;
+}
 
 // A developer's own studios, or every studio for an admin.
 export async function listStudios(DB, pid, admin = false) {
   const q = admin ? DB.prepare('SELECT * FROM studios ORDER BY name') : DB.prepare('SELECT * FROM studios WHERE owner_id = ? ORDER BY name').bind(pid);
-  return (await q.all()).results.map(studioView);
+  const studios = (await q.all()).results.map(studioView);
+  if (studios.length) {
+    const rows = (await DB.prepare(`SELECT t.studio, t.role, p.* FROM studio_team t JOIN players p ON p.id = t.player_id WHERE t.studio IN (${studios.map(() => '?').join(',')}) ORDER BY t.added_at`).bind(...studios.map(x => x.slug)).all()).results;
+    for (const st of studios) st.team = rows.filter(r => r.studio === st.slug).map(r => ({ player: publicPlayer(r), role: r.role }));
+  }
+  return studios;
 }
 
 async function ownStudio(DB, pid, slug, admin) {
@@ -222,10 +260,20 @@ export async function saveStudio(DB, pid, b, admin = false) {
   const slug = String(b.slug || '').toLowerCase().trim();
   const f = {};
   if (b.name !== undefined) { f.name = cleanText(b.name, 40); if (f.name.length < 2) fail(400, 'Give the studio a name of at least 2 characters.'); }
-  if (b.bio !== undefined) f.bio = cleanText(b.bio, 500);
+  // The bio keeps its paragraphs (line breaks); everything else is cleaned like other text.
+  if (b.bio !== undefined) f.bio = String(b.bio ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f<>]/g, '').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1500);
   if (b.url !== undefined) {
-    if (b.url && !/^https:\/\/[^\s"'<>]{1,300}$/.test(b.url)) fail(400, 'The studio website needs to be an https link.');
+    if (b.url && !HTTPS_RE.test(b.url)) fail(400, 'The studio website needs to be an https link.');
     f.url = b.url || null;
+  }
+  if (b.links !== undefined) f.links = JSON.stringify(cleanLinks(b.links || []));
+  // Only an admin sets the domain: it has to be attached to the Worker in Cloudflare first.
+  if (b.domain !== undefined && admin) {
+    f.domain = cleanDomain(b.domain);
+    if (f.domain) {
+      const other = await DB.prepare('SELECT slug FROM studios WHERE domain = ? AND slug != ?').bind(f.domain, slug).first();
+      if (other) fail(409, `${f.domain} already points at the studio "${other.slug}".`);
+    }
   }
   const s = await getStudio(DB, slug);
   if (s) {
@@ -238,8 +286,8 @@ export async function saveStudio(DB, pid, b, admin = false) {
       const n = await DB.prepare('SELECT COUNT(*) AS n FROM studios WHERE owner_id = ?').bind(pid).first();
       if (n.n >= 5) fail(400, 'Developers can have up to 5 studios for now.');
     }
-    await DB.prepare('INSERT INTO studios (slug, name, owner_id, url, bio, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(slug, f.name, admin ? (b.owner || pid || null) : pid, f.url ?? null, f.bio ?? '', now()).run();
+    await DB.prepare('INSERT INTO studios (slug, name, owner_id, url, bio, links, domain, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(slug, f.name, admin ? (b.owner || pid || null) : pid, f.url ?? null, f.bio ?? '', f.links ?? '[]', f.domain ?? null, now()).run();
   }
   return studioView(await getStudio(DB, slug));
 }
@@ -254,8 +302,59 @@ export async function putStudioLogo(DB, env, pid, slug, body, type, size, admin 
 
 export async function deleteStudio(DB, pid, slug, admin = false) {
   const s = await ownStudio(DB, pid, slug, admin);
-  await DB.batch([DB.prepare('UPDATE games SET studio = NULL WHERE studio = ?').bind(s.slug), DB.prepare('DELETE FROM studios WHERE slug = ?').bind(s.slug)]);
+  await DB.batch([DB.prepare('UPDATE games SET studio = NULL WHERE studio = ?').bind(s.slug), DB.prepare('DELETE FROM studio_team WHERE studio = ?').bind(s.slug), DB.prepare('DELETE FROM studios WHERE slug = ?').bind(s.slug)]);
   return { ok: true };
+}
+
+/* ---------- studio teams ---------- */
+
+// The studio's team, oldest first: [{ player, role }].
+export async function studioTeam(DB, slug) {
+  const rows = (await DB.prepare('SELECT t.role, p.* FROM studio_team t JOIN players p ON p.id = t.player_id WHERE t.studio = ? ORDER BY t.added_at').bind(slug).all()).results;
+  return rows.map(r => ({ player: publicPlayer(r), role: r.role }));
+}
+
+// The studios a player is on, for their profile.
+export async function playerStudios(DB, pid) {
+  return (await DB.prepare('SELECT s.*, t.role FROM studio_team t JOIN studios s ON s.slug = t.studio WHERE t.player_id = ? ORDER BY s.name').bind(pid).all()).results
+    .map(r => ({ ...studioView(r), role: r.role }));
+}
+
+// A player id, or a profile link like https://rookiegamers.com/u/p0123....
+const playerRef = v => (String(v || '').match(/p[a-f0-9]{20}/) || [])[0] || '';
+
+// Add a RookieGamers player to the team, or change their role: { player, role }.
+export async function addTeamMember(DB, pid, slug, b, admin = false) {
+  const s = await ownStudio(DB, pid, slug, admin);
+  const id = playerRef(b.player);
+  const p = id && await DB.prepare('SELECT * FROM players WHERE id = ?').bind(id).first();
+  if (!p) fail(404, 'No RookieGamers player found. Search by name or paste their profile link.');
+  const role = cleanText(b.role, 40);
+  const n = await DB.prepare('SELECT COUNT(*) AS n FROM studio_team WHERE studio = ? AND player_id != ?').bind(s.slug, id).first();
+  if (n.n >= MAX_TEAM) fail(400, `A studio team can have up to ${MAX_TEAM} people.`);
+  await DB.prepare('INSERT INTO studio_team (studio, player_id, role, added_at) VALUES (?, ?, ?, ?) ON CONFLICT (studio, player_id) DO UPDATE SET role = excluded.role')
+    .bind(s.slug, id, role, now()).run();
+  return { team: await studioTeam(DB, s.slug) };
+}
+
+// The studio's owner or an admin can take someone off the team, and anyone can leave a team.
+export async function removeTeamMember(DB, pid, slug, player, admin = false) {
+  const id = playerRef(player);
+  if (!(pid && id === pid)) await ownStudio(DB, pid, slug, admin);
+  await DB.prepare('DELETE FROM studio_team WHERE studio = ? AND player_id = ?').bind(String(slug), id).run();
+  return { team: await studioTeam(DB, String(slug)) };
+}
+
+// Find players by name for the team picker.
+export async function searchPlayers(DB, q) {
+  q = String(q || '').trim();
+  if (playerRef(q)) {
+    const p = await DB.prepare('SELECT * FROM players WHERE id = ?').bind(playerRef(q)).first();
+    return p ? [publicPlayer(p)] : [];
+  }
+  if (q.length < 2) return [];
+  const like = q.replace(/[\\%_]/g, c => '\\' + c) + '%';
+  return (await DB.prepare("SELECT * FROM players WHERE name LIKE ? ESCAPE '\\' ORDER BY xp DESC LIMIT 8").bind(like).all()).results.map(publicPlayer);
 }
 
 // Credit a game to a studio. Developers can pick their own studios; admins any.

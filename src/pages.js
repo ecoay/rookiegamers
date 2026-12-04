@@ -2,7 +2,7 @@ import { getGame, getPlayer, publicPlayer, avatarFor, gameView, monthKey, monthL
 import { sessionPlayer, sessionPlayerRow, providers, safeNext, setCookie } from './auth.js';
 import { getShare, isBot, countShareClick, validVia, referralStats, gemHistory, GEMS, linkGems, VIA_COOKIE, SHARE_COOKIE, VIA_DAYS, REFERRAL_PLAY_MS } from './growth.js';
 import { frontPage, topScores, fame, sealIfDue } from './play.js';
-import { isDeveloper, myGames, listKeys, siteURL, getStudio, studioView, listStudios, STUDIO_SLUG_RE } from './dev.js';
+import { isDeveloper, myGames, listKeys, siteURL, getStudio, studioView, listStudios, studioTeam, playerStudios, STUDIO_SLUG_RE } from './dev.js';
 import { mintFor } from './api.js';
 import { devMoneySection } from './money-api.js';
 import SDK_DOCS from '../docs/SDK.md';
@@ -211,18 +211,29 @@ async function sharePage(DB, req, env, id) {
   return res;
 }
 
-// /studio/<slug>: a game studio's page, with its logo, about text, website and live games.
-async function studioPage(DB, req, env, slug) {
-  const [row, me] = await Promise.all([getStudio(DB, slug), viewer(DB, req)]);
+// /studio/<slug>: a game studio's page, with its icon, bio, website, live games, games on other
+// sites and its team. onDomain: served on the studio's own domain (like fishtart.com), where every
+// link points back at RookieGamers.
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+export async function studioPage(DB, req, env, slug, { onDomain = false } = {}) {
+  const [row, me] = await Promise.all([getStudio(DB, slug), onDomain ? null : viewer(DB, req)]);
   if (!row) return notFound(me, 'No studio here.');
   const s = studioView(row);
-  const games = (await frontPage(DB)).filter(g => g.studio === s.slug);
+  const [all, team] = await Promise.all([frontPage(DB), studioTeam(DB, s.slug)]);
+  const games = all.filter(g => g.studio === s.slug);
   const page = siteURL(env) + '/studio/' + s.slug;
-  const desc = s.bio || `Free web games by ${s.name}, playable in your browser on RookieGamers.`;
-  const body = `<div class="studio-head">${studioLogo(s, 'slogo big')}<div><h1>${esc(s.name)}</h1>${s.bio ? `<p class="lede">${esc(s.bio)}</p>` : ''}${s.url ? `<p><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https:\/\//, '').replace(/\/$/, ''))}</a></p>` : ''}</div></div>
-<h2>Games</h2>${games.length ? `<div class="shelf">${games.map(card).join('')}</div>` : '<p class="muted">No live games yet.</p>'}`;
-  const jsonld = [{ '@context': 'https://schema.org', '@type': 'Organization', name: s.name, url: page, ...(s.logo ? { logo: s.logo } : {}), ...(s.url ? { sameAs: [s.url] } : {}), ...(s.bio ? { description: s.bio } : {}) }];
-  return html(layout({ title: `${s.name} games`, desc, me, body, url: page, canonicalPath: '/studio/' + s.slug, jsonld, og: { title: `${s.name} on RookieGamers`, ...(s.logo ? { image: s.logo, alt: s.name } : {}) } }));
+  const firstLine = (s.bio || '').split('\n')[0];
+  const desc = firstLine || `Free web games by ${s.name}, playable in your browser on RookieGamers.`;
+  const body = `<div class="studio-head">${studioLogo(s, 'slogo big')}<div><h1>${esc(s.name)}</h1>${s.bio ? `<p class="lede studio-bio">${esc(s.bio)}</p>` : ''}${s.url ? `<p><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https:\/\//, '').replace(/\/$/, ''))}</a></p>` : ''}</div></div>
+<h2>Games on RookieGamers</h2>${games.length ? `<div class="shelf">${games.map(card).join('')}</div>` : '<p class="muted">No live games yet.</p>'}
+${s.links.length ? `<h2>More games by ${esc(s.name)}</h2><div class="xgames">${s.links.map(l => `<a class="xgame" href="${esc(l.url)}" target="_blank" rel="noopener"><b>${esc(l.title)}</b>${l.blurb ? `<span>${esc(l.blurb)}</span>` : ''}<small>Plays on ${esc(hostOf(l.url))} ↗</small></a>`).join('')}</div>` : ''}
+${team.length ? `<h2>Team</h2><div class="steam">${team.map(t => `<a class="smem" href="/u/${esc(t.player.id)}">${avatar(t.player)}<b>${esc(t.player.name)}</b>${t.role ? `<span>${esc(t.role)}</span>` : ''}<small>Level ${t.player.level}</small></a>`).join('')}</div>` : ''}`;
+  const jsonld = [{ '@context': 'https://schema.org', '@type': 'Organization', name: s.name, url: page, ...(s.logo ? { logo: s.logo } : {}), ...(s.url || s.domain ? { sameAs: [s.url, s.domain && 'https://' + s.domain].filter(Boolean) } : {}), ...(s.bio ? { description: s.bio } : {}),
+    ...(team.length ? { member: team.map(t => ({ '@type': 'Person', name: t.player.name, url: siteURL(env) + '/u/' + t.player.id, ...(t.role ? { jobTitle: t.role } : {}) })) } : {}) }];
+  let out = layout({ title: `${s.name} games`, desc, me, body, url: page, canonicalPath: '/studio/' + s.slug, jsonld, og: { title: `${s.name} on RookieGamers`, ...(s.logo ? { image: s.logo, alt: s.name } : {}) } });
+  // On the studio's own domain, relative links and files (site.css, /play/...) load from RookieGamers.
+  if (onDomain) out = out.replace('<head>', `<head><base href="${esc(siteURL(env))}/">`);
+  return html(out);
 }
 
 async function hallOfFame(DB, req, env) {
@@ -387,6 +398,7 @@ async function profilePage(DB, req, env, id) {
   const friends = mine ? friendsHTML(await listFriends(DB, id), await incomingRequests(DB, id)) : '';
   const fbtn = me && !mine ? friendButton(id, await friendState(DB, me.id, id)) : '';
   const anyLevel = games.results.some(r => r.gxp);
+  const onStudios = await playerStudios(DB, id);
   const body = `<div class="prof">${mine ? `<a href="#inventory" title="Change your icon and frame">${avatar(pub)}</a>` : avatar(pub)}<div><h1 style="margin:0">${esc(pub.name)}</h1>${pub.title ? `<div style="color:var(--violet);font-weight:600">${esc(pub.title)}</div>` : ''}
 <div class="muted">Level ${lv} · ${pub.xp.toLocaleString('en-US')} XP</div><div class="xp" style="margin-top:6px"><i style="width:${Math.min(100, Math.round((pub.xp - floor) / Math.max(1, next - floor) * 100))}%"></i></div>${fbtn ? `<div style="margin-top:10px">${fbtn}</div><div id="friendMsg"></div>` : ''}</div></div>
 ${inventory}
@@ -397,11 +409,13 @@ ${titles.results.length ? `<select name="title" style="padding:10px;border-radiu
 <details class="danger" style="margin-top:28px"><summary class="muted">Delete my account</summary><p class="muted">This removes your profile, linked sign-ins, scores, gems and play history for good. See <a href="/data-deletion">data deletion</a>.</p>
 <form class="form" id="delForm"><input name="confirm" placeholder="Type DELETE" aria-label="Type DELETE to confirm" autocomplete="off"><button class="btn ghost" type="submit">Delete my account</button><div id="delMsg"></div></form></details>` : ''}
 <h2>Games played</h2>${games.results.length ? `<table class="t"><tr><th>Game</th>${anyLevel ? '<th>Level</th>' : ''}<th>Best</th><th>Played</th></tr>${games.results.map(r => `<tr><td><a href="/play/${esc(r.slug)}">${esc(r.title)}</a></td>${anyLevel ? `<td>${r.gxp ? gameLevel(r.gxp).level : '<span class="muted">-</span>'}</td>` : ''}<td>${r.best == null ? '<span class="muted">-</span>' : `${r.best.toLocaleString('en-US')} <span class="muted">${esc(r.score_label.toLowerCase())}</span>`}</td><td>${Math.max(1, Math.round(r.ms / 60000))} min</td></tr>`).join('')}</table>` : '<p class="muted">No games yet.</p>'}
+${onStudios.length ? `<h2>Studios</h2><div class="steam">${onStudios.map(st => `<div class="smem"><a href="/studio/${esc(st.slug)}">${studioLogo(st)}<b>${esc(st.name)}</b></a>${st.role ? `<span>${esc(st.role)}</span>` : ''}${mine ? `<button class="btn ghost small" type="button" data-leave="${esc(st.slug)}">Leave team</button>` : ''}</div>`).join('')}</div>` : ''}
 ${mine ? '' : `<h2>Trophies</h2>${trophies}`}
 ${titles.results.length ? `<h2>Titles</h2><ul>${titles.results.map(t => `<li>${esc(t.title)}</li>`).join('')}</ul>` : ''}`;
   const script = mine ? `<script>${INVENTORY_JS}${FRIENDS_JS}
 document.getElementById('profForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/me',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:f.get('name'),title:f.has('title')?f.get('title'):undefined})});document.getElementById('profMsg').innerHTML=r.ok?'<div class="note ok">Saved.</div>':'<div class="note err">Couldn\\'t save.</div>';if(r.ok)setTimeout(()=>location.reload(),500)};
 document.getElementById('delForm').onsubmit=async e=>{e.preventDefault();const c=new FormData(e.target).get('confirm');const r=await fetch('/api/me/delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({confirm:c})});const j=await r.json().catch(()=>({}));if(r.ok){location.href='/data-deletion?done=1';return}document.getElementById('delMsg').innerHTML='<div class="note err"></div>';document.getElementById('delMsg').firstChild.textContent=j.error||'Could not delete.'};
+document.querySelectorAll('[data-leave]').forEach(b=>b.onclick=async()=>{if(!confirm('Leave this studio\'s team?'))return;const r=await fetch('/api/studios/leave',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({studio:b.dataset.leave})});if(r.ok)location.reload()});
 document.getElementById('signOut').onclick=async()=>{await fetch('/api/auth/signout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});location.href='/'};
 const ic=document.getElementById('inviteCopy');if(ic)ic.onclick=async()=>{const i=document.getElementById('inviteUrl');i.select();try{await navigator.clipboard.writeText(i.value)}catch(e){document.execCommand('copy')}ic.textContent='Copied'};
 const is=document.getElementById('inviteShare');if(is&&navigator.share)is.hidden=false;if(is)is.onclick=()=>navigator.share({title:'RookieGamers',text:'Play free games with me on RookieGamers.',url:document.getElementById('inviteUrl').value}).catch(()=>{});
@@ -550,7 +564,7 @@ node rg.mjs deploy ./my-game --game my-game</code></pre></div></div>`;
   const body = `<h1>Developer</h1><p class="lede">Make an API key, connect your AI or the CLI, and publish. We play your first game before it goes live. After that, your games and updates go live as soon as they pass the checks.</p>
 ${String(env.ADMIN_PLAYERS || '').split(',').map(s => s.trim()).includes(me.id) ? '<p><a class="btn ghost small" href="/admin">Admin: edit every game, review queue, invites</a></p>' : ''}
 <h2>Your games</h2>${games.length ? `<table class="t"><tr><th>Game</th><th>Kind</th><th>Status</th><th>Version</th><th>Studio</th></tr>${games.map(g => `<tr><td>${g.live ? `<a href="/play/${esc(g.slug)}">${esc(g.title)}</a>` : esc(g.title)}</td><td>${esc(g.kind)}</td><td>${g.status === 'live' ? 'Live' : g.status === 'pending' ? 'Waiting for review' : g.status === 'rejected' ? `Not approved: ${esc(g.review.note || '')}` : 'Not published'}</td><td>${esc(g.version || '-')}</td><td><select data-studio-for="${esc(g.slug)}" aria-label="Studio for ${esc(g.title)}"><option value="">None</option>${studios.map(st => `<option value="${esc(st.slug)}"${g.studio === st.slug ? ' selected' : ''}>${esc(st.name)}</option>`).join('')}</select></td></tr>`).join('')}</table>` : '<p class="muted">No games yet. Create one with your agent, the CLI, or the API.</p>'}
-<h2>Your game studio</h2>${studiosSection(studios, 'Add your studio\'s name, logo, website and about text, then pick it on your games above. Game pages show the studio logo and link to its studio page.')}
+<h2>Your game studio</h2>${studiosSection(studios, 'Give your studio a name, icon and bio, list your games on other sites, and pick your team from RookieGamers players. Then pick the studio on your games above: game pages show the studio icon and link to its studio page.')}
 <h2>API keys</h2><form class="form" id="keyForm" style="flex-direction:row;max-width:520px"><input name="label" placeholder="Key name, like laptop or claude" aria-label="Key name"><button class="btn" type="submit">Make key</button></form><div id="keyMsg" style="margin:10px 0"></div>
 ${keys.length ? `<table class="t"><tr><th>Name</th><th>Key</th><th>Last used</th><th></th></tr>${keys.map(k => `<tr><td>${esc(k.label)}</td><td><code>${esc(k.prefix)}...</code></td><td>${k.used_at ? new Date(k.used_at).toISOString().slice(0, 10) : 'never'}</td><td><button class="btn ghost small" data-del="${esc(k.prefix)}" type="button">Delete</button></td></tr>`).join('')}</table>` : ''}
 ${cash.body}

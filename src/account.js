@@ -26,6 +26,7 @@ export async function deleteAccount(DB, pid) {
     DB.prepare('DELETE FROM friends WHERE a = ? OR b = ?').bind(pid, pid),
     by('DELETE FROM game_xp WHERE player_id = ?'),
     by('DELETE FROM submits WHERE player_id = ?'),
+    by('DELETE FROM studio_team WHERE player_id = ?'),
     by('DELETE FROM dev_keys WHERE player_id = ?'),
     by('DELETE FROM developers WHERE player_id = ?'),
     by('UPDATE plays SET player_id = NULL WHERE player_id = ?'),

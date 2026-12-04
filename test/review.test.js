@@ -274,17 +274,88 @@ test('game studios: developers make their own, credit games, and get a public st
   assert.equal((await getGame(DB, 'unsays')).studio, null);
 });
 
+test('studio pages: bio, outside game links, a team of players, and the studio\'s own domain', async () => {
+  const { DB, env, newDev } = await setup();
+  const ana = await newDev('ana'), bo = await newDev('bo');
+  const cat = await createPlayer(DB, { name: 'Catalina', email: 'cat@example.com' });
+  await dev.saveStudio(DB, ana, { slug: 'fishtart', name: 'FishTart', bio: 'We make fish games.\n\n\n\nAnd tarts.', links: [{ title: 'Reef Rush', url: 'https://reef.example/play', blurb: 'Swim fast.' }, { title: '', url: '' }] });
+  let s = (await dev.listStudios(DB, ana))[0];
+  assert.equal(s.bio, 'We make fish games.\n\nAnd tarts.');
+  assert.deepEqual(s.links, [{ title: 'Reef Rush', url: 'https://reef.example/play', blurb: 'Swim fast.' }]);
+  await assert.rejects(dev.saveStudio(DB, ana, { slug: 'fishtart', links: [{ title: 'X', url: 'http://x.example' }] }), /https/);
+  await assert.rejects(dev.saveStudio(DB, ana, { slug: 'fishtart', links: Array.from({ length: 13 }, (_, i) => ({ title: 'G' + i, url: 'https://g.example/' + i })) }), /up to 12/);
+
+  // Only an admin sets the domain.
+  await dev.saveStudio(DB, ana, { slug: 'fishtart', domain: 'fishtart.com' });
+  assert.equal((await dev.getStudio(DB, 'fishtart')).domain, null);
+  await dev.saveStudio(DB, null, { slug: 'fishtart', domain: 'https://www.FishTart.com/' }, true);
+  assert.equal((await dev.getStudio(DB, 'fishtart')).domain, 'fishtart.com');
+  await assert.rejects(dev.saveStudio(DB, null, { slug: 'bad', name: 'Bad', domain: 'not a domain' }, true), /domain/);
+  await dev.saveStudio(DB, bo, { slug: 'bo-studio', name: 'Bo Studio' });
+  await assert.rejects(dev.saveStudio(DB, null, { slug: 'bo-studio', domain: 'fishtart.com' }, true), /already points/);
+
+  // The team: search players by name, add with a role, only the owner (or admin) edits it.
+  assert.deepEqual((await dev.searchPlayers(DB, 'cata')).map(p => p.id), [cat]);
+  assert.deepEqual((await dev.searchPlayers(DB, 'https://rg.test/u/' + cat)).map(p => p.id), [cat]);
+  assert.deepEqual(await dev.searchPlayers(DB, '%'), []);
+  const r = await dev.addTeamMember(DB, ana, 'fishtart', { player: cat, role: 'Lead artist' });
+  assert.equal(r.team[0].role, 'Lead artist');
+  await dev.addTeamMember(DB, ana, 'fishtart', { player: 'https://rg.test/u/' + bo, role: 'Coder' });
+  await assert.rejects(dev.addTeamMember(DB, bo, 'fishtart', { player: bo }), /another developer/);
+  await assert.rejects(dev.addTeamMember(DB, ana, 'fishtart', { player: 'pffffffffffffffffffff' }), /No RookieGamers player/);
+  await assert.rejects(dev.removeTeamMember(DB, bo, 'fishtart', cat), /another developer/);
+  assert.equal((await dev.listStudios(DB, ana))[0].team.length, 2);
+
+  const page = await (await worker.fetch(new Request('https://rg.test/studio/fishtart'), env, {})).text();
+  assert.match(page, /class="lede studio-bio">We make fish games\.\n\nAnd tarts\.</);
+  assert.match(page, /<h2>More games by FishTart<\/h2>/);
+  assert.match(page, /class="xgame" href="https:\/\/reef\.example\/play" target="_blank" rel="noopener"><b>Reef Rush<\/b><span>Swim fast\.<\/span><small>Plays on reef\.example/);
+  assert.match(page, new RegExp(`class="smem" href="/u/${cat}">.*<b>Catalina</b><span>Lead artist</span>`));
+  assert.match(page, /"jobTitle":"Lead artist"/);
+
+  // The player's profile lists the studio, and they can leave.
+  const prof = await (await worker.fetch(new Request('https://rg.test/u/' + cat), env, {})).text();
+  assert.match(prof, /<h2>Studios<\/h2>.*href="\/studio\/fishtart"/s);
+  await dev.removeTeamMember(DB, cat, 'fishtart', cat);
+  assert.equal((await dev.studioTeam(DB, 'fishtart')).length, 1);
+
+  // The studio's own domain shows its page (links load from RookieGamers) and sends the rest there.
+  for (const h of ['fishtart.com', 'www.fishtart.com']) {
+    const res = await worker.fetch(new Request(`https://${h}/`), env, {});
+    assert.equal(res.status, 200, h);
+    const body = await res.text();
+    assert.match(body, /<head><base href="https:\/\/rg\.test\/">/);
+    assert.match(body, /<h1>FishTart<\/h1>/);
+    assert.match(body, /<link rel="canonical" href="https:\/\/rookiegamers\.com\/studio\/fishtart">/);
+  }
+  const away = await worker.fetch(new Request('https://fishtart.com/play/unsays?x=1'), env, {});
+  assert.equal(away.status, 302);
+  assert.equal(away.headers.get('location'), 'https://rg.test/play/unsays?x=1');
+  assert.equal((await worker.fetch(new Request('https://other.example/studio/fishtart'), env, {})).status, 200); // unknown hosts serve the site as before
+
+  // Deleting the studio clears its team.
+  await dev.deleteStudio(DB, ana, 'fishtart');
+  assert.equal((await DB.prepare('SELECT COUNT(*) AS n FROM studio_team').first()).n, 0);
+});
+
 test('the admin and developer pages show the studio forms, and their scripts parse', async () => {
   const { DB, env } = await setup();
   const { Script } = await import('node:vm');
   const admin = await signedIn(DB, 'boss3');
   await dev.becomeDeveloper(DB, { OPEN_DEVELOPERS: '1' }, admin.id);
-  await dev.saveStudio(DB, admin.id, { slug: 'boss-studio', name: 'Boss Studio' });
+  await dev.saveStudio(DB, admin.id, { slug: 'boss-studio', name: 'Boss Studio', links: [{ title: 'Elsewhere', url: 'https://else.example/' }] });
+  await dev.addTeamMember(DB, admin.id, 'boss-studio', { player: admin.id, role: 'Boss' });
   env.ADMIN_PLAYERS = admin.id;
+  // The team picker's API, from the signed-in page.
+  const found = await worker.fetch(new Request('https://rg.test/api/dev/studios/players?q=boss', { headers: { cookie: admin.cookie } }), env, {});
+  assert.deepEqual((await found.json()).players.map(p => p.id), [admin.id]);
   for (const path of ['/admin', '/dev']) {
     const html = await (await worker.fetch(new Request('https://rg.test' + path, { headers: { cookie: admin.cookie } }), env, {})).text();
     assert.match(html, /data-studio="boss-studio"/, path);
     assert.match(html, /id="newStudio"/, path);
+    assert.match(html, /data-f="url" placeholder="https:\/\/" value="https:\/\/else\.example\/"/, path);
+    assert.match(html, /data-role-of="p[a-f0-9]{20}" value="Boss"/, path);
+    assert.equal(/name="domain"/.test(html), path === '/admin', path); // only admins set the domain
     assert.match(html, /<script src="\/crop\.js">/, path);
     for (const [, js] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Script(js); // throws on a syntax error
   }

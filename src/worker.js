@@ -7,9 +7,9 @@ import { apiV1, apiPortal, apiDev, json, CORS } from './api.js';
 import { mcp } from './mcp.js';
 import { oauthRoute } from './oauth.js';
 import { adminPage, adminSession } from './admin.js';
-import { page, notFoundPage } from './pages.js';
+import { page, notFoundPage, studioPage } from './pages.js';
 import { archiveMonth } from './play.js';
-import { siteURL, contentType, previewSig } from './dev.js';
+import { siteURL, contentType, previewSig, studioByDomain } from './dev.js';
 import { stripeWebhook, moneyPage } from './money-api.js';
 import { monthlyMoney } from './money.js';
 import { drainTwitchQueue, twitchBotRoute } from './twitch-bot.js';
@@ -91,6 +91,18 @@ async function handle(req, env, ctx) {
     if (!m) return new Response('Not found', { status: 404 });
     if (m[2] === undefined) return Response.redirect(`${url.origin}/${m[1]}/`, 301);
     return hosted(env, DB, m[1], decodeURIComponent(m[2]));
+  }
+
+  // A studio's own domain (like fishtart.com, attached to this Worker in Cloudflare) shows its
+  // studio page at / and sends every other path to the same place on RookieGamers.
+  const host = url.hostname;
+  if (host !== new URL(siteURL(env)).hostname && !host.endsWith('.workers.dev') && host !== 'localhost' && host !== '127.0.0.1') {
+    const st = await studioByDomain(DB, host).catch(() => null);
+    if (st) {
+      if (path === '/' || path === '/index.html') return studioPage(DB, req, env, st.slug, { onDomain: true });
+      if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\n', { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+      return Response.redirect(siteURL(env) + path + url.search, 302);
+    }
   }
 
   try {

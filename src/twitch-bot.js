@@ -50,9 +50,26 @@ export async function twitchProfiles(env, ids) {
     .map(u => ({ id: String(u.id), login: String(u.login || ''), avatar: /^https:\/\//.test(u.profile_image_url || '') ? u.profile_image_url : null }));
 }
 
-async function getBotId(env, DB) {
+export async function getBotId(env, DB) {
   if (VALID_ID.test(env.TWITCH_BOT_USER_ID || '')) return env.TWITCH_BOT_USER_ID;
   return (await DB.prepare('SELECT user_id FROM twitch_bot_identity WHERE singleton = 1').first())?.user_id ?? null;
+}
+
+// Subscribe the channel's chat, live status and title to the bot. Chat goes first: it is the one
+// Twitch refuses (403) until the bot is a moderator there or the streamer approved channel:bot.
+// The channel is only marked connected once every subscription is in place. Returns null when
+// connected, else { type, status } for the subscription Twitch refused.
+export async function connectChannel(env, DB, channel, botId) {
+  for (const [type, version] of [['channel.chat.message', '1'], ['stream.online', '1'], ['stream.offline', '1'], ['channel.update', '2']]) {
+    const condition = { broadcaster_user_id: channel };
+    if (type === 'channel.chat.message') condition.user_id = botId;
+    const response = await helix(env, '/eventsub/subscriptions', { type, version, condition, transport: {
+      method: 'webhook', callback: new URL(ROOT + '/events', env.SITE_URL).href, secret: env.TWITCH_EVENTSUB_SECRET,
+    } });
+    if (!response.ok && response.status !== 409) return { type, status: response.status };
+  }
+  await DB.prepare('INSERT INTO twitch_bot_channels (id) VALUES (?) ON CONFLICT DO NOTHING').bind(channel).run();
+  return null;
 }
 
 function callback(env) {
@@ -99,6 +116,15 @@ async function authorize(req, env, DB, url, returned) {
   }
   const expected = role === 'bot' ? botId ?? 'first' : linked.subject;
   const scope = role === 'bot' ? 'user:read:chat user:write:chat user:bot' : 'channel:bot';
+  // Twitch lets the bot read and post in a channel where it is a moderator, or where the streamer
+  // approved it before, without the streamer's approval page. So try that first: Twitch's approval
+  // page fails for some streamers ("Failed to load authorization data") before it ever comes back
+  // here. Only when Twitch says the bot isn't allowed in the channel do we send them to that page.
+  if (role === 'channel' && !returned && url.searchParams.get('approve') !== '1') {
+    const failed = await connectChannel(env, DB, expected, botId);
+    if (!failed) return redirect('/u/' + encodeURIComponent(player) + '?bot=on#twitch-bot');
+    if (failed.status !== 403) return json({ error: 'Twitch subscription failed.', ...failed }, 502);
+  }
   if (!returned) {
     const nonce = crypto.randomUUID();
     if (paired) await DB.prepare('INSERT INTO twitch_bot_authorizations (hash, kind, expires_at) VALUES (?, ?, ?)')
@@ -126,15 +152,8 @@ async function authorize(req, env, DB, url, returned) {
     if ((await getBotId(env, DB)) !== grant.user_id) return json({ error: 'Another Twitch account is already configured for this bot.' }, 409);
   }
   if (role === 'channel') {
-    await DB.prepare('INSERT INTO twitch_bot_channels (id) VALUES (?) ON CONFLICT DO NOTHING').bind(expected).run();
-    for (const [type, version] of [['channel.chat.message', '1'], ['stream.online', '1'], ['stream.offline', '1'], ['channel.update', '2']]) {
-      const condition = { broadcaster_user_id: expected };
-      if (type === 'channel.chat.message') condition.user_id = botId;
-      const response = await helix(env, '/eventsub/subscriptions', { type, version, condition, transport: {
-        method: 'webhook', callback: new URL(ROOT + '/events', env.SITE_URL).href, secret: env.TWITCH_EVENTSUB_SECRET,
-      } });
-      if (!response.ok && response.status !== 409) return json({ error: 'Twitch subscription failed.', type, status: response.status }, 502);
-    }
+    const failed = await connectChannel(env, DB, expected, botId);
+    if (failed) return json({ error: 'Twitch subscription failed.', ...failed }, 502);
   }
   if (role === 'channel' && player) {
     return redirect('/u/' + encodeURIComponent(player) + '#twitch-bot', [setCookie(req, STATE_COOKIE, '', 0)]);

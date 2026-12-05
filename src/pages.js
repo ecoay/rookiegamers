@@ -14,6 +14,7 @@ import { FRAMES, FRAME_EARN, ownedFrames, claimFrames, progress, MILESTONES, hal
 import { friendState, listFriends, incomingRequests, gameLevel } from './friends.js';
 import { FOOTER_LINKS, NEW_PAGES, DEV_JSONLD, DOCS_JSONLD, HALL_OF_FAME_JSONLD, PLAY_PAGES } from './seo/copy.js';
 import { gameImage, playJSONLD, DEFAULT_OG_IMAGE } from './seo/dynamic.js';
+import { getBotId, twitchProfiles } from './twitch-bot.js';
 
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const html = (body, status = 200, headers = {}) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...headers } });
@@ -258,8 +259,15 @@ async function twitchBotPanel(DB, env, p, have) {
   const tw = have.has('twitch') ? await DB.prepare("SELECT subject FROM identities WHERE player_id = ? AND provider = 'twitch'").bind(p.id).first() : null;
   const on = tw ? await DB.prepare('SELECT 1 AS x FROM twitch_bot_channels WHERE id = ?').bind(tw.subject).first() : null;
   const canLink = providers(env).social.some(x => x.id === 'twitch');
-  const action = on ? '<p class="ok">Rookie Gamers Bot is in your channel.</p><a class="btn ghost small" href="' + BOT_START + '">Reconnect</a>'
-    : tw ? '<a class="btn small" href="' + BOT_START + '">Add the bot to my channel</a>'
+  // With the bot a moderator in the channel, adding it skips Twitch's approval page entirely.
+  let modTip = '';
+  if (tw) {
+    const botId = await getBotId(env, DB).catch(() => null);
+    const bot = botId ? (await twitchProfiles(env, [botId]).catch(() => []))[0] : null;
+    if (bot?.login) modTip = `<p class="muted small">Fastest way: type <b>/mod ${esc(bot.login)}</b> in your Twitch chat, then press the button. If Twitch's approval page shows an error, do this first.</p>`;
+  }
+  const action = on ? '<p class="ok">Rookie Gamers Bot is in your channel.</p><a class="btn ghost small" href="' + BOT_START + '">Reconnect</a>' + modTip
+    : tw ? '<a class="btn small" href="' + BOT_START + '">Add the bot to my channel</a>' + modTip
     : canLink ? `<a class="btn small" href="/auth/twitch?next=${encodeURIComponent(BOT_START)}">Link Twitch and add the bot</a>`
     : '<p class="muted">Twitch linking opens soon.</p>';
   return `<div class="panel" id="twitch-bot"><h3>Streaming on Twitch?</h3><p class="muted">Add Rookie Gamers Bot to your channel. When you stream a RookieGamers game, you show up live on RookieGamers and the bot posts game moments in your chat.</p>${action}</div>`;

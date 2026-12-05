@@ -66,7 +66,12 @@ export async function connectChannel(env, DB, channel, botId) {
     const response = await helix(env, '/eventsub/subscriptions', { type, version, condition, transport: {
       method: 'webhook', callback: new URL(ROOT + '/events', env.SITE_URL).href, secret: env.TWITCH_EVENTSUB_SECRET,
     } });
-    if (!response.ok && response.status !== 409) return { type, status: response.status };
+    if (!response.ok && response.status !== 409) {
+      // Twitch's reason ("subscription missing proper authorization", ...), for the streamer and the logs.
+      const reason = await response.text().then(t => { try { return JSON.parse(t).message || t; } catch { return t; } }).catch(() => '');
+      console.log('twitch-bot connect refused', JSON.stringify({ channel, type, status: response.status, reason: String(reason).slice(0, 300) }));
+      return { type, status: response.status, reason: String(reason).slice(0, 300) };
+    }
   }
   await DB.prepare('INSERT INTO twitch_bot_channels (id) VALUES (?) ON CONFLICT DO NOTHING').bind(channel).run();
   return null;
@@ -144,6 +149,7 @@ async function authorize(req, env, DB, url, returned) {
   const grant = checked.ok ? await checked.json() : null;
   if (!VALID_ID.test(grant?.user_id || '') || (expected !== 'first' && grant.user_id !== expected) ||
       !scope.split(' ').every(s => grant.scopes?.includes(s))) {
+    console.log('twitch-bot authorize mismatch', JSON.stringify({ role, expected, got: grant?.user_id ?? null, scopes: grant?.scopes ?? null, validate: checked.status }));
     return json({ error: 'Authorize using the Twitch account expected for this connection.' }, 403);
   }
   if (role === 'bot') {

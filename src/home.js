@@ -34,6 +34,14 @@ const P = {
   paw: '<circle cx="6.5" cy="10" r="1.8"/><circle cx="10" cy="6.5" r="1.8"/><circle cx="14" cy="6.5" r="1.8"/><circle cx="17.5" cy="10" r="1.8"/><path d="M8 17c0-2.5 1.8-4.5 4-4.5s4 2 4 4.5c0 1.6-1.4 2.5-4 2.5s-4-.9-4-2.5z"/>',
   scissors: '<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8 8.5 20 18M8 15.5 20 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16 7l2.5 2.5M18.5 4.5 21 7"/>',
+  coin: '<circle cx="12" cy="12" r="9"/><path d="M15 9.2c-.6-1-1.7-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 3 6 1.5 6 4.4 0 1.3-1.3 2.2-3 2.2-1.4 0-2.6-.6-3.1-1.6M12 6v1.7M12 16.5v1.7"/>',
+  home: '<path d="M4 11 12 4l8 7"/><path d="M6 9.5V20h12V9.5M10 20v-5h4v5"/>',
+  film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/>',
+  bag: '<path d="M5 8h14l-1 12H6z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/>',
+  mega: '<path d="M4 10v4h3l6 4V6L7 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/>',
+  shield: '<path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/>',
+  ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   chev: '<path d="m9 6 6 6-6 6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   swap: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
@@ -41,7 +49,7 @@ const P = {
   sim: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
   party: '<path d="m4 20 4.5-12L16 15.5z"/><path d="M14 4.5c.5 1.5 0 2.5-1 3M19 9.5c-1.5-.5-2.5 0-3 1M17 3l.5 1.5M20.5 6.5 19 7"/>',
 };
-const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
+export const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
 
 // Categories map to game tags. A chip only filters; games carry whatever tags their developer set.
 const CATEGORIES = [
@@ -78,15 +86,23 @@ ${tags.length ? `<div class="tags">${tags.map(t => `<span>${esc(t.replace(/\b\w/
 <div class="foot">${plays ? `<span class="stat" title="Plays in the last 30 days">${icon('play')}${compact(plays)} plays</span>` : g.isNew ? '<span class="stat new">New</span>' : '<span></span>'}<a class="pn" href="/play/${esc(g.slug)}">${icon('play')}Play Now</a></div></div></article>`;
 }
 
+// The left rail, shared with the developer page (src/dev-page.js). active is the href that's lit.
+export function rail(me, active) {
+  const items = [
+    ['/', 'Discover', 'compass'], ['/?sort=new', 'New Games', 'flame'], ['/?cat=multiplayer', 'Multiplayer', 'users'],
+    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/hackathons', 'Hackathons', 'star'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Creator Studio', 'wand'],
+  ];
+  return `<aside class="rail" aria-label="Sections">
+${items.map(([h, l, ic]) => `<a href="${esc(h)}"${h === active ? ' class="on" aria-current="page"' : ''}>${icon(ic)}<span>${l}</span></a>`).join('')}
+<a class="w3" href="${active === '/' ? '' : '/'}#web3">${icon('link')}<span>WEB3<br>ARCADE</span></a>
+</aside>`;
+}
+
 export function homePage({ me, games, site }) {
   const web3 = games.filter(g => g.wallet === 'required' || g.wallet === 'optional');
   const allTags = [...new Set(games.flatMap(g => g.tags || []).map(t => t.toLowerCase()))];
   const known = new Set(CATEGORIES.flatMap(([k]) => ALIASES[k] || [k]));
   const extra = allTags.filter(t => !known.has(t)).slice(0, 12);
-  const rail = [
-    ['/', 'Discover', 'compass', true], ['/?sort=new', 'New Games', 'flame'], ['/?cat=multiplayer', 'Multiplayer', 'users'],
-    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/hackathons', 'Hackathons', 'star'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Creator Studio', 'wand'],
-  ];
   const t = 'RookieGamers · Play something weird';
   const desc = 'Indie games. Instant play. Free web games from indie developers, with one account across every game.';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -97,10 +113,7 @@ export function homePage({ me, games, site }) {
 <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="preload" as="image" href="/img/hero.webp" imagesrcset="/img/hero-sm.webp 1086w, /img/hero.webp 2172w" imagesizes="(max-width: 900px) 100vw, calc(100vw - 120px)">
 <link rel="stylesheet" href="/home.css">${[...HOME_JSONLD, ...gameListJSONLD(games)].map(block => `<script type="application/ld+json">${ldJSON(block)}</script>`).join('')}</head><body class="rg-home">
-<aside class="rail" aria-label="Sections">
-${rail.map(([h, l, ic, on]) => `<a href="${esc(h)}"${on ? ' class="on" aria-current="page"' : ''}>${icon(ic)}<span>${l}</span></a>`).join('')}
-<a class="w3" href="#web3">${icon('link')}<span>WEB3<br>ARCADE</span></a>
-</aside>
+${rail(me, '/')}
 <div class="main">
 <header class="bar">
 <label class="search">${icon('search')}<input id="q" type="search" placeholder="Search games, creators, tags..." aria-label="Search games, creators, tags" autocomplete="off"><kbd>⌘K</kbd></label>

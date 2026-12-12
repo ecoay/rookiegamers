@@ -159,6 +159,9 @@ const COLUMNS = [
   // social_accounts: the game is built on players' social accounts (like Buy Your Friends), so its
   // player tokens list the networks they linked (ids and handles only). Off by default.
   'ALTER TABLE games ADD COLUMN social_accounts INTEGER NOT NULL DEFAULT 0',
+  // keep_open: unpublished hackathon entries stay playable after voting closes. Off: they close with
+  // the voting, and only the entries the admin publishes (like the winners) stay on the site.
+  'ALTER TABLE hackathons ADD COLUMN keep_open INTEGER NOT NULL DEFAULT 0',
 ];
 
 export async function migrate(DB) {
@@ -276,11 +279,12 @@ export function coverSrc(g) {
 export const coverAbs = (site, g) => { const c = coverSrc(g); return c && c.startsWith('/') ? site + c : c; };
 
 export const getGame = (DB, slug) => DB.prepare('SELECT * FROM games WHERE slug = ?').bind(slug).first();
-// A game entered in a published hackathon can be played (from /play/<slug>) before it is published.
+// A game entered in a published hackathon can be played (from /play/<slug>) before it is published,
+// until voting closes (or for good, if the hackathon keeps entries open).
 // It stays off the catalog, search and sitemap. Hosted entries play their live build or, if they
 // have none yet, their newest upload.
 export async function inHackathon(DB, slug) {
-  return !!await DB.prepare('SELECT 1 FROM hackathon_entries e JOIN hackathons h ON h.slug = e.hackathon WHERE e.game = ? AND h.published = 1 LIMIT 1').bind(slug).first();
+  return !!await DB.prepare('SELECT 1 FROM hackathon_entries e JOIN hackathons h ON h.slug = e.hackathon WHERE e.game = ? AND h.published = 1 AND (h.keep_open = 1 OR h.vote_close IS NULL OR h.vote_close > ?) LIMIT 1').bind(slug, now()).first();
 }
 export async function playableGame(DB, slug) {
   const g = await getGame(DB, slug);

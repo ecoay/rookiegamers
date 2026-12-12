@@ -112,7 +112,7 @@ ${me ? `<a class="b me" href="/u/${esc(me.id)}#inventory"><span class="av${me.fr
 
 <section class="hero" aria-label="RookieGamers: play something weird. Indie games, instant play.">
 <img src="/img/hero.webp" srcset="/img/hero-sm.webp 1086w, /img/hero.webp 2172w" sizes="(max-width: 900px) 100vw, calc(100vw - 120px)" alt="RookieGamers. Play something weird. Indie games. Instant play." width="2172" height="724">
-<div class="streams" id="streams" aria-live="polite" hidden><a class="st1" target="_blank" rel="noopener"></a><a class="st2" target="_blank" rel="noopener"></a></div>
+<div class="streams" id="streams" aria-live="polite"><a class="st1 slot" href="/twitch" aria-label="Become a featured streamer: add Rookie Gamers Bot to your Twitch channel"><img src="/img/streamer-slot.webp" alt="Become a featured streamer. Your channel here." width="326" height="339" loading="lazy"></a><a class="st2 slot" href="/twitch" aria-label="Become a featured streamer: add Rookie Gamers Bot to your Twitch channel"><img src="/img/streamer-slot.webp" alt="Become a featured streamer. Your channel here." width="326" height="339" loading="lazy"></a></div>
 <div class="cta"><a class="b lime big" href="#trending">${icon('play')}<span>Explore Games</span>${icon('chev', 'sm')}</a><a class="b out big" href="/dev">${icon('upload')}<span>Submit a Game</span></a></div>
 </section>
 

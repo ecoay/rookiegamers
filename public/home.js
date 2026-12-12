@@ -1,6 +1,6 @@
 // Home page behaviour: search, category chips, play-type filter, the More menu and the wallet
 // dialog filter the cards already on the page. The only server call is the featured streamers
-// list (/api/featured-streams), which fills the two streamer posters in the hero.
+// list (/api/featured-streams), which fills the two featured streamer slots in the hero.
 (() => {
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
@@ -112,15 +112,19 @@
     $('#trending')?.scrollIntoView({ block: 'start' });
   }
   // Featured streamers: up to two live Buy Your Friends streams over the hero posters, rotating
-  // through everyone live when there are more than two. Nobody live: the posters show as drawn.
+  // through everyone live when there are more than two. An empty slot shows the poster.
   const box = $('#streams');
   if (box && window.fetch) {
-    const slots = [...box.children];
+    let slots = [...box.children];
+    const blank = slots.map(a => a.cloneNode(true));
+    const poster = a => { const i = slots.indexOf(a), n = blank[i].cloneNode(true); slots[i] = n; return n; };
     let list = [], at = 0, timer = 0;
     const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
     const fill = (a, s) => {
       a.replaceChildren();
-      if (!s) { a.classList.remove('on'); a.removeAttribute('href'); a.removeAttribute('aria-label'); return; }
+      if (!s) { a.replaceWith(poster(a)); return; }
+      a.className = a.className.replace(/\s*slot\b/, '');
+      a.target = '_blank'; a.rel = 'noopener';
       a.href = s.url;
       a.setAttribute('aria-label', `${s.name} is live playing Buy Your Friends on Twitch`);
       const pic = el('span', 'pic');
@@ -132,12 +136,10 @@
       go.append(el('b', '', 'Watch'));
       tx.append(el('span', 'nm', s.name), el('span', 'tt', s.title), go);
       a.append(pic, tx);
-      a.classList.add('on');
     };
     const show = () => {
       const pick = list.length <= 2 ? list : [list[at % list.length], list[(at + 1) % list.length]];
-      slots.forEach((a, i) => fill(a, pick[i]));
-      box.hidden = !list.length;
+      [...slots].forEach((a, i) => fill(a, pick[i]));
     };
     const rotate = () => {
       slots.forEach(a => a.classList.add('fade'));

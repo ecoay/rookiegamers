@@ -1,5 +1,6 @@
 // Home page behaviour: search, category chips, play-type filter, the More menu and the wallet
-// dialog. Everything filters the cards already on the page; nothing here talks to the server.
+// dialog filter the cards already on the page. The only server call is the featured streamers
+// list (/api/featured-streams), which fills the two streamer posters in the hero.
 (() => {
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
@@ -109,5 +110,47 @@
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
     $('#trending')?.scrollIntoView({ block: 'start' });
+  }
+  // Featured streamers: up to two live Buy Your Friends streams over the hero posters, rotating
+  // through everyone live when there are more than two. Nobody live: the posters show as drawn.
+  const box = $('#streams');
+  if (box && window.fetch) {
+    const slots = [...box.children];
+    let list = [], at = 0, timer = 0;
+    const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+    const fill = (a, s) => {
+      a.replaceChildren();
+      if (!s) { a.classList.remove('on'); a.removeAttribute('href'); a.removeAttribute('aria-label'); return; }
+      a.href = s.url;
+      a.setAttribute('aria-label', `${s.name} is live playing Buy Your Friends on Twitch`);
+      const pic = el('span', 'pic');
+      if (s.thumb) pic.style.backgroundImage = `url("${s.thumb}?t=${Math.floor(Date.now() / 60000)}")`;
+      pic.append(el('span', 'live', 'LIVE'));
+      if (s.viewers) pic.append(el('span', 'vw', `${s.viewers.toLocaleString()} watching`));
+      const tx = el('span', 'tx');
+      const go = el('span', 'go', 'Buy Your Friends');
+      go.append(el('b', '', 'Watch'));
+      tx.append(el('span', 'nm', s.name), el('span', 'tt', s.title), go);
+      a.append(pic, tx);
+      a.classList.add('on');
+    };
+    const show = () => {
+      const pick = list.length <= 2 ? list : [list[at % list.length], list[(at + 1) % list.length]];
+      slots.forEach((a, i) => fill(a, pick[i]));
+      box.hidden = !list.length;
+    };
+    const rotate = () => {
+      slots.forEach(a => a.classList.add('fade'));
+      setTimeout(() => { at = (at + 2) % list.length; show(); slots.forEach(a => a.classList.remove('fade')); }, 450);
+    };
+    const load = () => fetch('/api/featured-streams').then(r => r.ok ? r.json() : { streams: [] }).then(d => {
+      list = Array.isArray(d.streams) ? d.streams.filter(s => s && s.url) : [];
+      if (at >= list.length) at = 0;
+      show();
+      clearInterval(timer);
+      if (list.length > 2) timer = setInterval(() => { if (!document.hidden) rotate(); }, 9000);
+    }).catch(() => {});
+    load();
+    setInterval(() => { if (!document.hidden) load(); }, 90000);
   }
 })();

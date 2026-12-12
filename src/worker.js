@@ -13,6 +13,7 @@ import { siteURL, contentType, previewSig, studioByDomain } from './dev.js';
 import { stripeWebhook, moneyPage } from './money-api.js';
 import { monthlyMoney } from './money.js';
 import { drainTwitchQueue, twitchBotRoute } from './twitch-bot.js';
+import { featuredStreamsRoute } from './featured-streams.js';
 import { drainStreamBots, streamBotRoute } from './stream-bots.js';
 import { ROBOTS_TXT, LLMS_TXT, LLMS_FULL_TXT } from './seo/files.js';
 import { liveCatalog, sitemapXML, llmsGameLines, llmsFullGameLines, adsTxt } from './seo/dynamic.js';
@@ -106,6 +107,7 @@ async function handle(req, env, ctx) {
   }
 
   try {
+    if (path === '/api/featured-streams' && req.method === 'GET') return featuredStreamsRoute(env, DB, ctx);
     if (path.startsWith('/api/twitch-bot/')) return twitchBotRoute(req, env, DB, url);
     if (path.startsWith('/api/kick-bot/') || path.startsWith('/api/tiktok-bot/')) return streamBotRoute(req, env, DB, url);
     // Short link for streamers: sign in, link Twitch if needed, then add the bot.

@@ -63,6 +63,28 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .cta .b.lime .ic:first-child { width: 20px; height: 20px; }
 .cta .b.out { background: rgba(10,10,10,.82); border-width: 2px; padding: 0 20px; box-shadow: 0 4px 0 #0008; }
 
+/* Featured streamers: live Buy Your Friends streams laid over the two "Become a featured streamer"
+   posters in the hero art. Positions are percentages of the 3:1 art. An empty slot shows the poster. */
+.streams { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 3 / 1; pointer-events: none; container-type: inline-size; }
+.streams > a { position: absolute; display: none; flex-direction: column; overflow: hidden; pointer-events: auto; color: #f4efe4; text-decoration: none;
+  background: #120f1a; border: .2cqw solid #c8f53a; border-radius: .7cqw; box-shadow: 0 .5cqw 1.4cqw #000b; transition: opacity .45s, transform .2s; }
+.streams > a.on { display: flex; }
+.streams > a.fade { opacity: 0; }
+.streams > a:hover { transform: translateY(-.25cqw) rotate(-.4deg); }
+.streams .st1 { left: 50.4%; top: 16.2%; width: 18.3%; height: 57.4%; }
+.streams .st2 { left: 72.8%; top: 16.5%; width: 17.9%; height: 57.8%; }
+.streams .pic { position: relative; flex: none; aspect-ratio: 16 / 9; background: #2a2236 center / cover no-repeat; }
+.streams .live { position: absolute; left: .5cqw; top: .5cqw; display: inline-flex; align-items: center; gap: .3cqw; padding: .15cqw .45cqw; border-radius: .3cqw; background: #e3203a; color: #fff; font: 800 .75cqw/1.2 Inter, sans-serif; letter-spacing: .04em; }
+.streams .live::before { content: ""; width: .4cqw; height: .4cqw; border-radius: 50%; background: #fff; animation: rgpulse 1.4s infinite; }
+.streams .vw { position: absolute; right: .5cqw; bottom: .5cqw; padding: .1cqw .4cqw; border-radius: .3cqw; background: #000c; font: 600 .7cqw/1.3 Inter, sans-serif; }
+.streams .tx { display: flex; flex-direction: column; gap: .25cqw; padding: .55cqw .7cqw .5cqw; min-height: 0; flex: 1; }
+.streams .nm { font: 1.45cqw/1 Bangers, Impact, sans-serif; letter-spacing: .04em; color: #c8f53a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.streams .tt { font: 500 .72cqw/1.3 Inter, sans-serif; color: #d9d3c6; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.streams .go { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: .4cqw; font: 700 .7cqw/1.2 Inter, sans-serif; color: #b9a6ff; }
+.streams .go b { padding: .25cqw .55cqw; border-radius: .35cqw; background: #9146ff; color: #fff; font-weight: 700; }
+@keyframes rgpulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .streams > a, .streams .live::before { transition: none; animation: none; } }
+
 /* ---------- category chips ---------- */
 .chips { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 22px 6px; overflow-x: auto; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }

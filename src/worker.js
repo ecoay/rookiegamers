@@ -1,4 +1,4 @@
-import { db, monthKey, prevMonth } from './db.js';
+import { db, monthKey, prevMonth, playableGame } from './db.js';
 import { emailVerify, socialStart, socialCallback, NETWORK_IDS } from './auth.js';
 import { EXTRA, extraStart, extraCallback, blueskyMetadata } from './social-extra.js';
 import { metaDeletion } from './account.js';
@@ -39,8 +39,8 @@ async function hosted(env, DB, slug, rest) {
     if (!exists || pm[1] !== await previewSig(env, slug, pm[2])) return new Response('Not found', { status: 404 });
     version = pm[2]; rest = pm[3];
   } else {
-    const g = await DB.prepare('SELECT version, live FROM games WHERE slug = ? AND kind = ?').bind(slug, 'hosted').first();
-    if (!g || !g.live || !g.version) return new Response('Not found', { status: 404 });
+    const g = await playableGame(DB, slug);
+    if (!g || g.kind !== 'hosted' || !g.version) return new Response('Not found', { status: 404 });
     version = g.version;
   }
   const path = !rest || rest.endsWith('/') ? (rest || '') + 'index.html' : rest;

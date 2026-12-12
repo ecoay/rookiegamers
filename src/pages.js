@@ -1,4 +1,4 @@
-import { getGame, getPlayer, publicPlayer, avatarFor, gameView, monthKey, monthLabel, levelFor, safeJSON, coverSrc } from './db.js';
+import { getGame, playableGame, getPlayer, publicPlayer, avatarFor, gameView, monthKey, monthLabel, levelFor, safeJSON, coverSrc } from './db.js';
 import { sessionPlayer, sessionPlayerRow, providers, safeNext, setCookie } from './auth.js';
 import { getShare, isBot, countShareClick, validVia, referralStats, gemHistory, GEMS, linkGems, VIA_COOKIE, SHARE_COOKIE, VIA_DAYS, REFERRAL_PLAY_MS } from './growth.js';
 import { frontPage, topScores, fame, sealIfDue } from './play.js';
@@ -138,8 +138,8 @@ const signinDialog = g => `<dialog class="signin" id="signinDlg"><h3 style="marg
 <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="dlgGo" type="button">Sign in</button><button class="btn ghost" id="dlgNo" type="button">Keep playing as a guest</button></div></dialog>`;
 
 async function play(DB, req, env, url, slug) {
-  const [g, me] = await Promise.all([getGame(DB, slug), viewer(DB, req)]);
-  if (!g || !g.live) return notFound(me, 'That game isn\'t here (yet).');
+  const [g, me] = await Promise.all([playableGame(DB, slug), viewer(DB, req)]);
+  if (!g) return notFound(me, 'That game isn\'t here (yet).');
   const f = playFrame(env, g, url);
   if (!f) return notFound(me, 'This game is still being uploaded.');
   const { frame, ref } = f;
@@ -149,7 +149,7 @@ async function play(DB, req, env, url, slug) {
   const v = gameView(g);
   const body = `<div class="play"><div><div class="stage">${gameLoading(g, f)}${gameIframe(g, f)}</div>
 <div class="stagebar"><div><h1>${esc(g.title)}</h1><span class="muted">by ${esc(g.developer)}</span>${studio ? ` <a class="studio-by" href="/studio/${esc(studio.slug)}">${studioLogo(studio)}<span>${esc(studio.name)}</span></a>` : ''}</div><div class="acts"><button class="btn ghost small" id="soundBtn" type="button" aria-pressed="false" title="Mute or unmute the game">Sound on</button><button class="btn small" id="shareBtn" type="button">Share</button><button class="btn ghost small" id="fs" type="button">Full screen</button><a class="btn ghost small" id="popBtn" href="/play/${esc(g.slug)}/popout" target="_blank" rel="noopener" title="Play in its own tab, filling the window">Pop out</a></div></div>
-<p class="muted">${esc(g.blurb)}</p>${g.social_accounts ? `<p class="muted small">${SOCIAL_NOTE}</p>` : ''}</div>
+${g.hackathonOnly ? '<p class="note">Hackathon entry: playable for testing and votes, not published on RookieGamers yet.</p>' : ''}<p class="muted">${esc(g.blurb)}</p>${g.social_accounts ? `<p class="muted small">${SOCIAL_NOTE}</p>` : ''}</div>
 <aside class="side"><div class="panel"><h3><span>${esc(g.score_label)}</span><span class="tabs"><button type="button" data-b="m" aria-pressed="true">${esc(monthLabel(monthKey()))}</button><button type="button" data-b="a" aria-pressed="false">All time</button></span></h3>
 <div id="bm">${boardList(monthly, g.score_label)}</div><div id="ba" hidden>${boardList(alltime, g.score_label)}</div></div>
 <div class="panel"><h3>Hall of Fame</h3>${hall.length ? `<ol class="board">${hall.map(h => `<li class="top${h.rank}"><span class="n">${h.rank}</span><span class="who"><a href="/u/${esc(h.player.id)}">${esc(h.player.name)}</a><small>${esc(h.monthLabel)}</small></span><span class="s">${h.score.toLocaleString('en-US')}</span></li>`).join('')}</ol>` : '<p class="muted">At the end of each month the top 3 are kept here forever and earn a title shown across RookieGamers.</p>'}</div>
@@ -160,7 +160,7 @@ ${shareDialog(me)}`;
   const boot = { game: v.slug, title: v.title, origins: frame.origins, ref, signedIn: !!me };
   const desc = playDescription(g);
   return html(layout({ title: `Play ${g.title} free online`, desc, me, active: '/play/' + g.slug, body, url: siteURL(env) + '/play/' + g.slug,
-    canonicalPath: '/play/' + g.slug, jsonld: playJSONLD(env, g, desc, studio),
+    canonicalPath: '/play/' + g.slug, jsonld: g.hackathonOnly ? [] : playJSONLD(env, g, desc, studio), robots: g.hackathonOnly ? 'noindex' : undefined,
     og: { title: `Play ${g.title} free on RookieGamers`, image: gameImage(env, g), alt: `${g.title} on RookieGamers` },
     scripts: `<script>window.RG_PLAY=${data(boot)}</script><script src="/portal.js"></script>` }));
 }
@@ -169,8 +169,8 @@ ${shareDialog(me)}`;
 // RG logo (back to the game page), the sound toggle, share, full screen, sign-in and the ad slot.
 // The same portal.js runs here, so sign-in, saves, scores and ads work as on the game page.
 async function popout(DB, req, env, url, slug) {
-  const [g, me] = await Promise.all([getGame(DB, slug), viewer(DB, req)]);
-  if (!g || !g.live) return notFound(me, 'That game isn\'t here (yet).');
+  const [g, me] = await Promise.all([playableGame(DB, slug), viewer(DB, req)]);
+  if (!g) return notFound(me, 'That game isn\'t here (yet).');
   const f = playFrame(env, g, url);
   if (!f) return notFound(me, 'This game is still being uploaded.');
   const v = gameView(g);

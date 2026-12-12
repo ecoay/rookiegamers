@@ -276,4 +276,18 @@ export function coverSrc(g) {
 export const coverAbs = (site, g) => { const c = coverSrc(g); return c && c.startsWith('/') ? site + c : c; };
 
 export const getGame = (DB, slug) => DB.prepare('SELECT * FROM games WHERE slug = ?').bind(slug).first();
+// A game entered in a published hackathon can be played (from /play/<slug>) before it is published.
+// It stays off the catalog, search and sitemap. Hosted entries play their live build or, if they
+// have none yet, their newest upload.
+export async function inHackathon(DB, slug) {
+  return !!await DB.prepare('SELECT 1 FROM hackathon_entries e JOIN hackathons h ON h.slug = e.hackathon WHERE e.game = ? AND h.published = 1 LIMIT 1').bind(slug).first();
+}
+export async function playableGame(DB, slug) {
+  const g = await getGame(DB, slug);
+  if (!g) return null;
+  if (g.live) return g;
+  if (!await inHackathon(DB, slug)) return null;
+  if (g.kind === 'hosted' && !g.version) g.version = (await DB.prepare('SELECT version FROM builds WHERE game = ? ORDER BY created_at DESC LIMIT 1').bind(slug).first())?.version || null;
+  return { ...g, hackathonOnly: true };
+}
 export async function liveGames(DB) { return (await DB.prepare('SELECT * FROM games WHERE live = 1').all()).results; }

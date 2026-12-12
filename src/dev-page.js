@@ -3,7 +3,7 @@
 // step, studio, Clips, Store products, Ads). Keys and AI setup, studios and money sit in a strip of
 // sheets at the top instead of long sections. Colors come from home.css; public/dev.css lays it out.
 
-import { coverSrc } from './db.js';
+import { coverSrc, sizedSrc } from './db.js';
 import { rail, icon } from './home.js';
 import { canonical, ldJSON, GA4_HEAD } from './seo/site.js';
 import { FOOTER_LINKS } from './seo/copy.js';
@@ -21,7 +21,7 @@ const STATUS = {
 };
 
 const thumb = (g, cls = 'gth') => {
-  const img = coverSrc(g);
+  const img = sizedSrc(coverSrc(g), 320);
   return `<span class="${cls}" style="--c:${hex(g.color)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : esc((g.title || '?').charAt(0).toUpperCase())}</span>`;
 };
 
@@ -50,9 +50,9 @@ function pane(g, studios, plays, m) {
 <div class="acts"><button class="btn small" type="button" data-pub="${esc(g.slug)}">${g.status === 'rejected' ? 'Publish again' : 'Publish'}</button><a class="btn ghost small" href="/docs" target="_blank">SDK docs</a></div>`;
   const sec = (id, ic, title, sub, body, open = false) => `<details class="sec" data-sec="${id}"${open ? ' open' : ''}><summary>${icon(ic)}<span><b>${title}</b><small>${sub}</small></span>${icon('chev', 'sm')}</summary><div class="sb">${body}</div></details>`;
   return `<section class="gp" data-g="${esc(g.slug)}" hidden aria-label="${esc(g.title)}">
-<div class="cv" style="--c:${hex(g.color)}">${coverSrc(g) ? `<img src="${esc(coverSrc(g))}" alt="">` : `<span>${esc((g.title || '?').charAt(0).toUpperCase())}</span>`}<span class="chip ${cls}">${label}</span></div>
+<div class="cv" style="--c:${hex(g.color)}">${coverSrc(g) ? `<img src="${esc(sizedSrc(coverSrc(g), 640))}" alt="">` : `<span>${esc((g.title || '?').charAt(0).toUpperCase())}</span>`}<span class="chip ${cls}">${label}</span></div>
 <h2>${esc(g.title)}</h2>
-<p class="by">${studio ? `${studio.logo ? `<img src="${esc(studio.logo)}" alt="" width="18" height="18">` : ''}<a href="/studio/${esc(studio.slug)}">${esc(studio.name)}</a>` : esc(g.developer || '')}</p>
+<p class="by">${studio ? `${studio.logo ? `<img src="${esc(sizedSrc(studio.logo, 64))}" alt="" width="18" height="18">` : ''}<a href="/studio/${esc(studio.slug)}">${esc(studio.name)}</a>` : esc(g.developer || '')}</p>
 <div class="stats"><div><small>Plays, 30 days</small><b>${compact(plays)}</b></div><div><small>Kind</small><b>${g.kind === 'linked' ? 'Linked' : 'Uploaded'}</b></div><div><small>${g.kind === 'hosted' ? 'Live build' : 'Link'}</small><b title="${esc(g.kind === 'hosted' ? g.version || '' : g.url || '')}">${esc(g.kind === 'hosted' ? g.version || 'None' : (g.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '') || '-')}</b></div></div>
 <div class="next${g.live ? '' : ' todo'}" data-next><h3>${g.live ? 'Next step' : g.status === 'pending' ? 'In review' : 'Finish and publish'}</h3>${next}<p class="msg" role="status"></p></div>
 <label class="stsel">Studio<select data-studio-for="${esc(g.slug)}" aria-label="Studio for ${esc(g.title)}"><option value="">None (shows your developer name)</option>${studios.map(st => `<option value="${esc(st.slug)}"${g.studio === st.slug ? ' selected' : ''}>${esc(st.name)}</option>`).join('')}</select></label>

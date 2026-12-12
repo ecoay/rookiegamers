@@ -275,6 +275,17 @@ export function coverSrc(g) {
   if (g.kind === 'hosted' && /^[A-Za-z0-9._\-/]{1,200}$/.test(c) && !c.includes('..')) return `/hosted/${g.slug}/${c.replace(/^\/+/, '')}`;
   return null;
 }
+// Covers and studio logos uploaded to the portal (/covers/<slug>/<id>.<ext>, /logos/...) can be
+// fetched at a smaller width with ?w=<width>: the Worker resizes them once to WebP and keeps the
+// copy (src/worker.js). Anything else (a developer's own URL, a GIF) is used as it is.
+export const THUMB_WIDTHS = [64, 320, 640, 960];
+const SIZED = /^(?:https:\/\/[^/]+)?\/(?:covers|logos)\/[a-z0-9-]{1,32}\/[a-z0-9]{12}\.(?:png|jpg|webp|avif)$/;
+export const sizedSrc = (src, w) => (src && SIZED.test(src) ? `${src}?w=${w}` : src);
+// src and srcset for an <img> of a cover: a 320 and a 640 copy, and the browser picks by layout.
+export function coverImg(src) {
+  if (!src || !SIZED.test(src)) return { src, srcset: '' };
+  return { src: `${src}?w=640`, srcset: `${src}?w=320 320w, ${src}?w=640 640w` };
+}
 // The same as a full URL, for link previews and ads shown off the portal.
 export const coverAbs = (site, g) => { const c = coverSrc(g); return c && c.startsWith('/') ? site + c : c; };
 

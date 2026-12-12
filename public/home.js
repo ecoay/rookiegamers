@@ -28,6 +28,9 @@
       if (ok) shown++;
     }
     if (empty) empty.hidden = shown > 0;
+    // Read out by screen readers (role=status) when the filter or search changes.
+    const count = $('#count');
+    if (count) count.textContent = shown === 1 ? '1 game' : `${shown} games`;
   }
 
   function setCat(cat) {

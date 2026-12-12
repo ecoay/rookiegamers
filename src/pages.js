@@ -1,4 +1,4 @@
-import { getGame, playableGame, getPlayer, publicPlayer, avatarFor, gameView, monthKey, monthLabel, levelFor, safeJSON, coverSrc } from './db.js';
+import { getGame, playableGame, getPlayer, publicPlayer, avatarFor, gameView, monthKey, monthLabel, levelFor, safeJSON, coverSrc, sizedSrc } from './db.js';
 import { sessionPlayer, sessionPlayerRow, providers, safeNext, setCookie } from './auth.js';
 import { getShare, isBot, countShareClick, validVia, referralStats, gemHistory, GEMS, linkGems, VIA_COOKIE, SHARE_COOKIE, VIA_DAYS, REFERRAL_PLAY_MS } from './growth.js';
 import { frontPage, topScores, fame, sealIfDue } from './play.js';
@@ -41,10 +41,10 @@ ${robots ? `<meta name="robots" content="${esc(robots)}">` : ''}
 ${canonicalPath ? `<meta property="og:url" content="${esc(canonical(canonicalPath))}">` : url ? `<meta property="og:url" content="${esc(url)}">` : ''}${canonicalPath ? `<link rel="canonical" href="${esc(canonical(canonicalPath))}">` : ''}<meta property="og:image" content="${esc(og.image || DEFAULT_OG_IMAGE)}"><meta property="og:image:alt" content="${esc(og.alt || ogTitle)}"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${esc(og.image || DEFAULT_OG_IMAGE)}"><meta name="twitter:image:alt" content="${esc(og.alt || ogTitle)}"><meta name="theme-color" content="#0f0d16">
 <meta name="twitter:title" content="${esc(ogTitle)}"><meta name="twitter:description" content="${esc(ogDesc)}">
 <link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32"><link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="stylesheet" href="/site.css">${(jsonld || []).map(block => `<script type="application/ld+json">${ldJSON(block)}</script>`).join('')}</head><body>
-<header class="top"><div class="wrap"><a class="logo" href="/"><img src="/brand/rg-mark-64.png" width="30" height="30" alt="">RookieGamers</a>
+<a class="skip" href="#main">Skip to content</a><header class="top"><div class="wrap"><a class="logo" href="/"><img src="/brand/rg-mark-64.png" width="30" height="30" alt="">RookieGamers</a>
 <nav class="main">${nav.map(([h, l]) => `<a href="${h}"${active === h ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>
 ${me ? `<a class="me" href="/u/${esc(me.id)}#inventory" title="Your profile and inventory">${avatar(me)}${esc(me.name)} <span class="muted">Lv ${me.level}</span>${gemCount(me.gems)}</a>` : `<a class="btn small" href="/signin?next=${encodeURIComponent(active || '/')}" id="signinLink">Sign in</a>`}
-</div></header><main><div class="wrap">${body}</div></main>
+</div></header><main id="main"><div class="wrap">${body}</div></main>
 <footer class="foot"><div class="wrap"><span>RookieGamers</span>${FOOTER_LINKS.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}<span>Accounts are for players 13 and up.</span></div></footer>
 ${scripts}</body></html>`;
 }
@@ -57,11 +57,11 @@ export async function viewer(DB, req) {
 const initial = s => esc((s || '?').trim().charAt(0).toUpperCase());
 function art(g) {
   const color = /^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#8f6bff';
-  const cover = coverSrc(g);
+  const cover = sizedSrc(coverSrc(g), 640);
   return `<div class="art" style="background:${cover ? `url('${esc(cover)}') center/cover,` : ''}linear-gradient(135deg,${color},#191626)">${cover ? '' : initial(g.title)}</div>`;
 }
 // A studio's logo, or its initial on a tile when it has no logo yet.
-const studioLogo = (s, cls = 'slogo') => s.logo ? `<img class="${cls}" src="${esc(s.logo)}" alt="">` : `<span class="${cls} none">${initial(s.name)}</span>`;
+const studioLogo = (s, cls = 'slogo') => s.logo ? `<img class="${cls}" src="${esc(sizedSrc(s.logo, 320))}" alt="">` : `<span class="${cls} none">${initial(s.name)}</span>`;
 function card(g) {
   const mins = Math.round((g.stats?.perPlayer || 0) / 60000);
   return `<a class="card" href="/play/${esc(g.slug)}">${g.isNew ? '<span class="pill">New</span>' : ''}${g.multiplayer ? '<span class="pill alt">Multiplayer</span>' : ''}
@@ -133,7 +133,7 @@ function playFrame(env, g, url) {
   return { frame, src, allow, ref };
 }
 const gameIframe = (g, f) => `<iframe id="game" onload="this.dataset.loaded=1" src="${esc(f.src.href)}" title="${esc(g.title)}" sandbox="${f.frame.sandbox}" allow="${f.allow}" allowfullscreen></iframe>`;
-const gameLoading = (g, f) => `<div class="gload" id="gameLoading" style="--c:${esc(g.color || '#8f6bff')}">${coverSrc(g) ? `<img src="${esc(coverSrc(g))}" alt="">` : ''}<div class="gl-in"><span class="spin" aria-hidden="true"></span><b>Loading ${esc(g.title)}...</b><span class="muted small gl-slow" hidden>Taking a while? <a href="${esc(f.src.href)}" target="_blank" rel="noopener">Open the game on its own</a></span></div></div>`;
+const gameLoading = (g, f) => `<div class="gload" id="gameLoading" style="--c:${esc(g.color || '#8f6bff')}">${coverSrc(g) ? `<img src="${esc(sizedSrc(coverSrc(g), 960))}" alt="" fetchpriority="high">` : ''}<div class="gl-in"><span class="spin" aria-hidden="true"></span><b>Loading ${esc(g.title)}...</b><span class="muted small gl-slow" hidden>Taking a while? <a href="${esc(f.src.href)}" target="_blank" rel="noopener">Open the game on its own</a></span></div></div>`;
 const signinDialog = g => `<dialog class="signin" id="signinDlg"><h3 style="margin-top:0">Sign in to save your scores</h3><p class="muted">One RookieGamers account works in every game.</p>${g.social_accounts ? `<p class="muted small">${SOCIAL_NOTE}</p>` : ''}
 <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="dlgGo" type="button">Sign in</button><button class="btn ghost" id="dlgNo" type="button">Keep playing as a guest</button></div></dialog>`;
 
@@ -543,6 +543,29 @@ ${tried ? `<div class="note err">${esc(net.name)} didn't link. Try again.</div>`
   return html(done(`window.opener&&window.opener.postMessage({rg:1,type:'connect',data:${data(payload)}},${data(origin)})`));
 }
 
+const PUBLISH_DESC = 'Publish your web game on RookieGamers for free: keep 70% of paid ad revenue and 90% of store sales. Get a developer key, add the SDK, and ship by hand or from your AI.';
+// The top of /dev before someone is a developer: what it costs, what they earn, and the three steps.
+// Terms match docs/SDK.md "Getting paid" and "Ads".
+const publishIntro = btns => `<div class="pubhead"><h1>Publish your game on RookieGamers</h1>
+<p class="lede">Every game here shares one player base: your players find other games, and their players find yours. Made with AI or without it, all web games are welcome.</p>
+<div class="btns">${btns}</div><p class="free">Free to publish. No upfront cost, no listing fee.</p></div>
+<div class="terms">
+<div class="panel"><b>70%</b><p>of paid ad revenue in your game is yours, once it's approved for paid ads. Until then your game swaps free clip ads with other games.</p></div>
+<div class="panel"><b>90%</b><p>of every store sale is yours, after Stripe's fee and any sales tax.</p></div>
+<div class="panel"><b>Monthly</b><p>payouts on the 1st by Stripe, once $10 has cleared. Stripe handles your ID and tax forms.</p></div>
+</div>
+<h2>How to publish</h2>
+<ol class="steps">
+<li class="panel"><h3>Get a developer key</h3><p class="muted">Sign in with your RookieGamers account and become a developer. Keys are made on this page.</p></li>
+<li class="panel"><h3>Add the SDK or link your game</h3><p class="muted">One script tag gives your game sign-in, scores, saves and the Hall of Fame. See the <a href="/docs">SDK docs</a>.</p></li>
+<li class="panel"><h3>Publish</h3><p class="muted">Your first game gets a quick review, then it's live on RookieGamers. After that, publishing is instant.</p></li>
+</ol>
+<h2>Two ways to bring a game</h2>
+<div class="agents">
+<div class="panel"><h3>Hosted here</h3><p class="muted">Upload your build and RookieGamers serves it, with its own origin so saves and browser storage just work.</p></div>
+<div class="panel"><h3>Linked</h3><p class="muted">Keep the game on your own site, Vercel or anywhere else, and RookieGamers plays it in a frame on its game page.</p></div>
+</div>`;
+
 async function devPage(DB, req, env, url) {
   const me = await viewer(DB, req);
   const site = siteURL(env);
@@ -561,12 +584,13 @@ bearer_token_env_var = "ROOKIEGAMERS_API_KEY"</code></pre></div>
 <div class="panel"><h3>CLI</h3><pre><code>curl -O ${esc(site)}/rg.mjs
 node rg.mjs init my-game
 node rg.mjs deploy ./my-game --game my-game</code></pre></div></div>`;
-  if (!me) return html(layout({ title: 'Publish', desc: 'Publish your web game on RookieGamers: get a developer key, add the SDK, and ship with the MCP server, Claude Code, Codex, the xAI API or the command-line tool.', me, active: '/dev', body: `<h1>Publish your game on RookieGamers</h1><p class="lede">Every game on RookieGamers shares one player base. Your players find other games, and their players find yours. AI-built games are welcome.</p><a class="btn" href="/signin?next=${encodeURIComponent('/dev' + (invite ? '?invite=' + invite : ''))}">Sign in to start</a>${agents}`, canonicalPath: '/dev', jsonld: DEV_JSONLD }));
+  if (!me) return html(layout({ title: 'Publish', desc: PUBLISH_DESC, me, active: '/dev', body: publishIntro(`<a class="btn" href="/signin?next=${encodeURIComponent('/dev' + (invite ? '?invite=' + invite : ''))}">Get your developer key</a><a class="btn ghost" href="/docs">Read the SDK docs</a>`) + agents, canonicalPath: '/dev', jsonld: DEV_JSONLD }));
   const isDev = await isDeveloper(DB, me.id);
   if (!isDev) {
-    const body = `<h1>Become a developer</h1><p class="lede">Anyone can publish. One click and you can make API keys and submit games. Your first game gets a quick review before it goes live. Have a developer invite code? Add it to skip review.</p>
+    const body = publishIntro(`<a class="btn" href="#join">Get your developer key</a><a class="btn ghost" href="/docs">Read the SDK docs</a>`) + `
+<h2 id="join">Get your developer key</h2><p class="muted">One click makes you a developer, then you can make keys and publish games here. Have a developer invite code? Add it to skip the first-game review.</p>
 <form class="form" id="joinForm"><input name="invite" value="${esc(invite)}" placeholder="Invite code (optional)" aria-label="Invite code (optional)"><button class="btn" type="submit">Become a developer</button><div id="joinMsg"></div></form>${agents}`;
-    return html(layout({ title: 'Publish', desc: 'Publish your web game on RookieGamers: get a developer key, add the SDK, and ship with the MCP server, Claude Code, Codex, the xAI API or the command-line tool.', me, active: '/dev', body, canonicalPath: '/dev', jsonld: DEV_JSONLD, scripts: `<script>document.getElementById('joinForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/dev/join',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({invite:f.get('invite')})});const j=await r.json();if(r.ok)location.href='/dev';else{const m=document.getElementById('joinMsg');m.innerHTML='<div class="note err"></div>';m.firstChild.textContent=j.error}}</script>` }));
+    return html(layout({ title: 'Publish', desc: PUBLISH_DESC, me, active: '/dev', body, canonicalPath: '/dev', jsonld: DEV_JSONLD, scripts: `<script>document.getElementById('joinForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/dev/join',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({invite:f.get('invite')})});const j=await r.json();if(r.ok)location.href='/dev';else{const m=document.getElementById('joinMsg');m.innerHTML='<div class="note err"></div>';m.firstChild.textContent=j.error}}</script>` }));
   }
   const [games, keys, studios] = await Promise.all([myGames(DB, me.id), listKeys(DB, me.id), listStudios(DB, me.id)]);
   const cash = await devMoneySection(DB, env, me.id, games);

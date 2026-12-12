@@ -20,7 +20,7 @@ function tokenRequest(env, fields) {
   });
 }
 
-async function helix(env, path, body) {
+export async function helix(env, path, body) {
   if (!appToken || appToken.client !== env.TWITCH_BOT_CLIENT_ID || appToken.expires < Date.now()) {
     const response = await tokenRequest(env, { grant_type: 'client_credentials' });
     if (!response.ok) throw new Error('Twitch bot authentication failed');

@@ -360,6 +360,15 @@ test('the admin and developer pages show the studio forms, and their scripts par
     for (const [, js] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Script(js); // throws on a syntax error
   }
   new Script((await import('node:fs')).readFileSync(new URL('../public/crop.js', import.meta.url), 'utf8'));
+  new Script((await import('node:fs')).readFileSync(new URL('../public/dev.js', import.meta.url), 'utf8'));
+  // /dev: the games list with a panel per game, filters, and the keys/studios/money strip.
+  await dev.createGame(DB, admin.id, { slug: 'list-game', title: 'List Game', kind: 'linked', url: 'https://list.example/' });
+  const page = await (await worker.fetch(new Request('https://rg.test/dev', { headers: { cookie: admin.cookie } }), env, {})).text();
+  assert.match(page, /class="row" data-g="list-game" data-live="0"/);
+  assert.match(page, /class="gp" data-g="list-game" hidden/);
+  assert.match(page, /Finish and publish/);
+  for (const s of ['add', 'keys', 'studios', 'money']) assert.match(page, new RegExp(`id="sheet-${s}"`));
+  assert.match(page, /data-f="live"/);
 });
 
 test('staging: a banner on every page, no review wait, and localhost sign-in', async () => {

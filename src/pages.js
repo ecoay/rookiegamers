@@ -5,6 +5,7 @@ import { frontPage, topScores, fame, sealIfDue } from './play.js';
 import { isDeveloper, myGames, listKeys, siteURL, getStudio, studioView, listStudios, studioTeam, playerStudios, STUDIO_SLUG_RE } from './dev.js';
 import { mintFor } from './api.js';
 import { devMoneySection } from './money-api.js';
+import { devHomePage } from './dev-page.js';
 import SDK_DOCS from '../docs/SDK.md';
 import { homePage } from './home.js';
 import { ADMIN_CSS, helpersJS, STUDIO_JS, studiosSection } from './admin.js';
@@ -546,7 +547,7 @@ async function devPage(DB, req, env, url) {
   const me = await viewer(DB, req);
   const site = siteURL(env);
   const invite = url.searchParams.get('invite') || '';
-  const agents = `<h2>Publish from your AI</h2><p class="lede">Your agent reads the SDK docs, writes the game, tests it, and publishes it, all through one MCP server: <code>${esc(site)}/mcp</code>. Add it to your AI app and sign in with your RookieGamers account when it asks. Tools that can't open a sign-in page use an API key from this page instead.</p>
+  const agents = `<h2 id="ai">Publish from your AI</h2><p class="lede">Your agent reads the SDK docs, writes the game, tests it, and publishes it, all through one MCP server: <code>${esc(site)}/mcp</code>. Add it to your AI app and sign in with your RookieGamers account when it asks. Tools that can't open a sign-in page use an API key from this page instead.</p>
 <div class="agents"><div class="panel"><h3>Claude, ChatGPT and Grok apps</h3><p class="muted">Add a custom connector with this URL, then sign in:</p><pre><code>${esc(site)}/mcp</code></pre></div>
 <div class="panel"><h3>Claude Code</h3><pre><code>/plugin marketplace add ecoay/rookiegamers
 /plugin install rookiegamers@rookiegamers</code></pre><p class="muted">Or just the MCP server (then run <code>/mcp</code> to sign in):</p><pre><code>claude mcp add --transport http rookiegamers ${esc(site)}/mcp</code></pre></div>
@@ -569,23 +570,20 @@ node rg.mjs deploy ./my-game --game my-game</code></pre></div></div>`;
   }
   const [games, keys, studios] = await Promise.all([myGames(DB, me.id), listKeys(DB, me.id), listStudios(DB, me.id)]);
   const cash = await devMoneySection(DB, env, me.id, games);
-  const body = `<h1>Developer</h1><p class="lede">Make an API key, connect your AI or the CLI, and publish. We play your first game before it goes live. After that, your games and updates go live as soon as they pass the checks.</p>
-${String(env.ADMIN_PLAYERS || '').split(',').map(s => s.trim()).includes(me.id) ? '<p><a class="btn ghost small" href="/admin">Admin: edit every game, review queue, invites</a></p>' : ''}
-<h2>Your games</h2>${games.length ? `<table class="t"><tr><th>Game</th><th>Kind</th><th>Status</th><th>Version</th><th>Studio</th></tr>${games.map(g => `<tr><td>${g.live ? `<a href="/play/${esc(g.slug)}">${esc(g.title)}</a>` : esc(g.title)}</td><td>${esc(g.kind)}</td><td>${g.status === 'live' ? 'Live' : g.status === 'pending' ? 'Waiting for review' : g.status === 'rejected' ? `Not approved: ${esc(g.review.note || '')}` : 'Not published'}</td><td>${esc(g.version || '-')}</td><td><select data-studio-for="${esc(g.slug)}" aria-label="Studio for ${esc(g.title)}"><option value="">None</option>${studios.map(st => `<option value="${esc(st.slug)}"${g.studio === st.slug ? ' selected' : ''}>${esc(st.name)}</option>`).join('')}</select></td></tr>`).join('')}</table>` : '<p class="muted">No games yet. Create one with your agent, the CLI, or the API.</p>'}
-<h2>Your game studio</h2>${studiosSection(studios, 'Give your studio a name, icon and bio, list your games on other sites, and pick your team from RookieGamers players. Then pick the studio on your games above: game pages show the studio icon and link to its studio page.')}
-<h2>API keys</h2><form class="form" id="keyForm" style="flex-direction:row;max-width:520px"><input name="label" placeholder="Key name, like laptop or claude" aria-label="Key name"><button class="btn" type="submit">Make key</button></form><div id="keyMsg" style="margin:10px 0"></div>
-${keys.length ? `<table class="t"><tr><th>Name</th><th>Key</th><th>Last used</th><th></th></tr>${keys.map(k => `<tr><td>${esc(k.label)}</td><td><code>${esc(k.prefix)}...</code></td><td>${k.used_at ? new Date(k.used_at).toISOString().slice(0, 10) : 'never'}</td><td><button class="btn ghost small" data-del="${esc(k.prefix)}" type="button">Delete</button></td></tr>`).join('')}</table>` : ''}
-${cash.body}
-${agents}<h2>Docs</h2><p><a href="/docs">The SDK and developer API reference</a>.</p>`;
-  const script = cash.script + ADMIN_CSS + `<script src="/crop.js"></script><script>
+  // Plays in the last 30 days, per game, for the list and each game's panel.
+  const plays = {};
+  if (games.length) {
+    const since = Date.now() - 30 * 86400000;
+    const r = await DB.prepare(`SELECT game, COUNT(*) AS n FROM plays WHERE started_at > ? AND game IN (${games.map(() => '?').join(',')}) GROUP BY game`).bind(since, ...games.map(g => g.slug)).all();
+    for (const x of r.results) plays[x.game] = x.n;
+  }
+  const isAdmin = String(env.ADMIN_PLAYERS || '').split(',').map(s => s.trim()).includes(me.id);
+  const scripts = cash.script + ADMIN_CSS + `<script src="/crop.js"></script><script>
 ${helpersJS('/api/dev')}
 ${STUDIO_JS}
-document.querySelectorAll('[data-studio-for]').forEach(sel=>sel.onchange=async()=>{try{await api('PATCH','/games/'+sel.dataset.studioFor,{studio:sel.value||null})}catch(err){alert(err.message)}});
-document.getElementById('keyForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/dev/keys',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({label:f.get('label')})});const j=await r.json();const m=document.getElementById('keyMsg');
-m.innerHTML=r.ok?'<div class="note ok">Your new key (shown once, keep it secret): <code id="newKey"></code></div>':'<div class="note err"></div>';if(r.ok)document.getElementById('newKey').textContent=j.key;else m.firstChild.textContent=j.error};
-document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{await fetch('/api/dev/keys',{method:'DELETE',headers:{'content-type':'application/json'},body:JSON.stringify({prefix:b.dataset.del})});location.reload()});
 </script>`;
-  return html(layout({ title: 'Developer', desc: 'Publish your web game on RookieGamers: get a developer key, add the SDK, and ship with the MCP server, Claude Code, Codex, the xAI API or the command-line tool.', me, active: '/dev', body, canonicalPath: '/dev', jsonld: DEV_JSONLD, scripts: script }));
+  const studiosHTML = studiosSection(studios, 'Give your studio a name, icon and bio, list your games on other sites, and pick your team from RookieGamers players. Then pick the studio on each game: game pages show the studio icon and link to its studio page.');
+  return html(devHomePage({ me, site, isAdmin, games, keys, studios, plays, cash, agents, studiosHTML, scripts }));
 }
 
 // Just enough Markdown for docs/SDK.md: headings, paragraphs, lists, tables, code.

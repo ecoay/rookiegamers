@@ -251,31 +251,35 @@ function storeDone(url) {
 const usd = c => (c < 0 ? '-' : '') + '$' + (Math.abs(c || 0) / 100).toFixed(2);
 const ADS_LABEL = { off: 'Not in the ad loop', requested: 'In the ad loop, in review for paid ads', approved: 'Monetized', rejected: 'Not approved', paused: 'Paused' };
 
+// The money parts of the developer page (src/dev-page.js): the balance and payout box for the
+// Money sheet, and for each game its Ads, Clips and Store products sections.
 export async function devMoneySection(DB, env, pid, games) {
   const pay = await money.payoutStatus(DB, pid);
-  const rows = await Promise.all(games.map(async g => {
-    const full = await getGame(DB, g.slug);
-    const products = await money.listProducts(DB, full, { all: true });
-    const cl = await clips.listClips(DB, { game: full.slug });
-    return { g: full, ads: money.adsView(full), products, clips: cl, promo: await clips.crossPromoStats(DB, full.slug) };
+  const perGame = {};
+  await Promise.all(games.map(async g0 => {
+    const g = await getGame(DB, g0.slug);
+    const ads = money.adsView(g), products = await money.listProducts(DB, g, { all: true });
+    const cl = await clips.listClips(DB, { game: g.slug }), promo = await clips.crossPromoStats(DB, g.slug);
+    const inLoop = ads.status === 'approved' || ads.status === 'requested';
+    const adsHTML = `${ads.note ? `<p class="note err">${esc(ads.note)}</p>` : ''}<p><b>${esc(ADS_LABEL[ads.status] || ads.status)}</b></p>
+${ads.status === 'off' || ads.status === 'rejected' ? `<p class="muted">Join the ad loop once the game is live. <code>rg.ads.rewarded()</code> and <code>rg.ads.midgame()</code> start right away with other games' clips, unpaid, and your clips run in theirs. Meanwhile we review the game for paid ads. Once it's approved, sponsor and network ads fill in and you earn ${money.SPLIT.ads * 100}%.</p><details class="terms"><summary>The ad terms</summary><ul>${clips.AD_TERMS.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>
+<label class="small"><input type="checkbox" data-agree="${esc(g.slug)}"${ads.agreedAt ? ' checked' : ''}> I accept the ad terms, including showing other games' clips unpaid</label>
+<p><button class="btn small" data-ads="${esc(g.slug)}" type="button"${g.live ? '' : ' disabled'}>Join the ad loop</button></p>` : `<p class="muted small">Last 30 days: ${promo.clipsShownInYourGame} clips shown in your game, yours shown ${promo.yourClipsShownElsewhere} times elsewhere.</p>`}`;
+    const clipsHTML = inLoop ? `<p class="muted small">Upload a gameplay clip, 30 to 60 seconds, as an MP4. Once approved it runs free in other games when they have no paid ad, as theirs do in yours. Clips of 30 seconds or less can be promoted as paid ads.</p>
+${cl.length ? `<table class="t"><tr><th>Clip</th><th>Length</th><th>Status</th><th></th></tr>${cl.map(c => `<tr><td><a href="/clips/${esc(c.id)}.mp4" target="_blank" rel="noopener">${esc(c.title)}</a></td><td>${Math.round(c.seconds)}s</td><td>${esc(c.status)}${c.note ? ` <span class="muted">(${esc(c.note)})</span>` : ''}</td><td>${c.status === 'approved' && c.seconds <= clips.CLIP.shortS + 0.5 ? `<form class="promo" data-game="${esc(g.slug)}" data-clip="${esc(c.id)}" style="display:inline-flex;gap:6px"><input name="budget" placeholder="Budget, like 50" inputmode="decimal" style="max-width:110px"><button class="btn small" type="submit">Promote</button></form> ` : ''}<button class="btn ghost small" data-del-clip="${esc(c.id)}" data-game="${esc(g.slug)}" type="button">Remove</button></td></tr>`).join('')}</table>` : ''}
+<form class="clipup" data-game="${esc(g.slug)}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px"><input type="file" name="file" accept="video/mp4" required><button class="btn small" type="submit">Upload clip</button><span class="msg"></span></form>`
+      : '<p class="muted">Clips open once the game is in the ad loop. Join it under Ads.</p>';
+    const storeHTML = `${products.length ? `<table class="t"><tr><th>Product</th><th>Kind</th><th>Price</th><th>Ads to unlock</th><th></th></tr>${products.map(p => `<tr><td>${esc(p.title)} <code>${esc(p.sku)}</code>${p.active ? '' : ' <span class="muted">(off)</span>'}</td><td>${p.kind === 'pass' ? 'Monthly pass' : 'Item'}</td><td>${p.priceCents ? usd(p.priceCents) : '-'}</td><td>${p.adUnlock || '-'}</td><td><button class="btn ghost small" data-del-sku="${esc(p.sku)}" data-game="${esc(g.slug)}" type="button">Remove</button></td></tr>`).join('')}</table>` : '<p class="muted small">No products yet. Add an item or a monthly pass players can buy with cash, unlock by watching ads, or both.</p>'}
+<form class="form prod" data-game="${esc(g.slug)}" style="flex-direction:row;flex-wrap:wrap;gap:8px;margin-top:8px"><input name="sku" placeholder="sku, like skin.gold" required style="max-width:160px"><input name="title" placeholder="Title" required style="max-width:180px">
+<select name="kind"><option value="item">Item</option><option value="pass">Monthly pass</option></select><input name="price" placeholder="Price, like 4.99" inputmode="decimal" style="max-width:120px"><input name="ads" placeholder="Ads to unlock" inputmode="numeric" style="max-width:120px"><button class="btn small" type="submit">Add</button><div class="msg"></div></form>`;
+    perGame[g.slug] = { adsLabel: ADS_LABEL[ads.status] || ads.status, clipCount: cl.length, productCount: products.length, adsHTML, clipsHTML, storeHTML };
   }));
   const payBox = !env.STRIPE_SECRET_KEY ? '<p class="muted">Payouts open once the portal\'s Stripe account is connected.</p>'
     : pay.ready ? `<p>Payouts are on. Paid on the 1st of each month once you have ${usd(pay.minimumCents)} cleared.</p>`
     : `<p>${pay.connected ? 'Finish your Stripe setup to get paid.' : 'Connect a Stripe account to get paid. Stripe asks for your ID and tax details; RookieGamers never sees your bank details.'}</p><a class="btn" href="/dev/payouts/connect">${pay.connected ? 'Finish Stripe setup' : 'Connect Stripe'}</a>`;
-  const body = `<h2 id="money">Money</h2>
-<p class="lede">Every sale goes through RookieGamers. You keep ${money.SPLIT.store * 100}% of store sales after Stripe's fee and tax, and ${money.SPLIT.ads * 100}% of ad revenue. Store money clears after ${money.HOLD_DAYS} days.</p>
-<div class="agents"><div class="panel"><h3>Balance</h3><p><strong>${usd(pay.availableCents)}</strong> ready · ${usd(pay.pendingCents)} clearing · ${usd(pay.paidCents)} paid so far</p>${payBox}</div></div>
-${rows.length ? rows.map(({ g, ads, products, clips: cl, promo }) => `<div class="panel" style="margin-top:14px"><h3><span>${esc(g.title)}</span><span class="muted small">Ads: ${esc(ADS_LABEL[ads.status] || ads.status)}</span></h3>
-${ads.note ? `<p class="note err">${esc(ads.note)}</p>` : ''}
-${ads.status === 'off' || ads.status === 'rejected' ? `<p class="muted">Join the ad loop once the game is live. <code>rg.ads.rewarded()</code> and <code>rg.ads.midgame()</code> start right away with other games' clips, unpaid, and your clips run in theirs. Meanwhile we review the game for paid ads. Once it's approved, sponsor and network ads fill in and you earn ${money.SPLIT.ads * 100}%.</p><details class="terms"><summary>The ad terms</summary><ul>${clips.AD_TERMS.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>
-<label class="small"><input type="checkbox" data-agree="${esc(g.slug)}"${ads.agreedAt ? ' checked' : ''}> I accept the ad terms, including showing other games' clips unpaid</label>
-<button class="btn small" data-ads="${esc(g.slug)}" type="button"${g.live ? '' : ' disabled'}>Join the ad loop</button>` : ''}
-${ads.status === 'approved' || ads.status === 'requested' ? `<h4 style="margin:14px 0 6px">Clips</h4><p class="muted small">Upload a gameplay clip, 30 to 60 seconds, as an MP4. Once approved it runs free in other games when they have no paid ad, as theirs do in yours (last 30 days: ${promo.clipsShownInYourGame} shown in your game, yours shown ${promo.yourClipsShownElsewhere} times). Clips of 30 seconds or less can be promoted as paid ads.</p>
-${cl.length ? `<table class="t"><tr><th>Clip</th><th>Length</th><th>Status</th><th></th></tr>${cl.map(c => `<tr><td><a href="/clips/${esc(c.id)}.mp4" target="_blank" rel="noopener">${esc(c.title)}</a></td><td>${Math.round(c.seconds)}s</td><td>${esc(c.status)}${c.note ? ` <span class="muted">(${esc(c.note)})</span>` : ''}</td><td>${c.status === 'approved' && c.seconds <= clips.CLIP.shortS + 0.5 ? `<form class="promo" data-game="${esc(g.slug)}" data-clip="${esc(c.id)}" style="display:inline-flex;gap:6px"><input name="budget" placeholder="Budget, like 50" inputmode="decimal" style="max-width:110px"><button class="btn small" type="submit">Promote</button></form> ` : ''}<button class="btn ghost small" data-del-clip="${esc(c.id)}" data-game="${esc(g.slug)}" type="button">Remove</button></td></tr>`).join('')}</table>` : ''}
-<form class="clipup" data-game="${esc(g.slug)}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px"><input type="file" name="file" accept="video/mp4" required><button class="btn small" type="submit">Upload clip</button><span class="msg"></span></form>` : ''}
-<table class="t"><tr><th>Product</th><th>Kind</th><th>Price</th><th>Ads to unlock</th><th></th></tr>${products.map(p => `<tr><td>${esc(p.title)} <code>${esc(p.sku)}</code>${p.active ? '' : ' <span class="muted">(off)</span>'}</td><td>${p.kind === 'pass' ? 'Monthly pass' : 'Item'}</td><td>${p.priceCents ? usd(p.priceCents) : '-'}</td><td>${p.adUnlock || '-'}</td><td><button class="btn ghost small" data-del-sku="${esc(p.sku)}" data-game="${esc(g.slug)}" type="button">Remove</button></td></tr>`).join('')}</table>
-<form class="form prod" data-game="${esc(g.slug)}" style="flex-direction:row;flex-wrap:wrap;gap:8px;margin-top:8px"><input name="sku" placeholder="sku, like skin.gold" required style="max-width:160px"><input name="title" placeholder="Title" required style="max-width:180px">
-<select name="kind"><option value="item">Item</option><option value="pass">Monthly pass</option></select><input name="price" placeholder="Price, like 4.99" inputmode="decimal" style="max-width:120px"><input name="ads" placeholder="Ads to unlock" inputmode="numeric" style="max-width:120px"><button class="btn small" type="submit">Add</button><div class="msg"></div></form></div>`).join('') : ''}`;
+  const body = `<p class="muted">Every sale goes through RookieGamers. You keep ${money.SPLIT.store * 100}% of store sales after Stripe's fee and tax, and ${money.SPLIT.ads * 100}% of ad revenue. Store money clears after ${money.HOLD_DAYS} days.</p>
+<div class="panel"><h3>Balance</h3><p><strong>${usd(pay.availableCents)}</strong> ready · ${usd(pay.pendingCents)} clearing · ${usd(pay.paidCents)} paid so far</p>${payBox}</div>
+<p class="muted small">Ads, clips and store products are set per game: open a game in the list.</p>`;
   const script = `<script>
 document.querySelectorAll('[data-ads]').forEach(b=>b.onclick=async()=>{const box=document.querySelector('[data-agree="'+b.dataset.ads+'"]');const r=await fetch('/api/dev/games/'+b.dataset.ads+'/ads',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agree:!!(box&&box.checked)})});const j=await r.json();if(r.ok)location.reload();else b.insertAdjacentText('afterend',' '+j.error)});
 document.querySelectorAll('form.clipup').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const file=f.file.files[0];const m=f.querySelector('.msg');if(!file)return;m.textContent='Uploading...';
@@ -286,6 +290,6 @@ document.querySelectorAll('[data-del-sku]').forEach(b=>b.onclick=async()=>{await
 document.querySelectorAll('form.prod').forEach(f=>f.onsubmit=async e=>{e.preventDefault();const d=new FormData(f);const price=String(d.get('price')||'').trim();const body={title:d.get('title'),kind:d.get('kind'),priceCents:price?Math.round(parseFloat(price)*100):null,adUnlock:Number(d.get('ads')||0)};
 const r=await fetch('/api/dev/games/'+f.dataset.game+'/products/'+encodeURIComponent(String(d.get('sku')).toLowerCase()),{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const j=await r.json();if(r.ok)location.reload();else f.querySelector('.msg').textContent=j.error});
 </script>`;
-  return { body, script };
+  return { body, perGame, script };
 }
 

@@ -1,0 +1,239 @@
+// The hackathon pages: /hackathons (the hub) and /hackathon/<slug>. They use the home page's shell
+// (left rail, top bar, home.css colors) with public/hackathons.css for the layout. Data and voting
+// rules live in src/hackathons.js.
+
+import { coverSrc, publicPlayer } from './db.js';
+import { viewer, html } from './pages.js';
+import { rail, icon } from './home.js';
+import { canonical, GA4_HEAD } from './seo/site.js';
+import { FOOTER_LINKS } from './seo/copy.js';
+import { getHackathon, phase, judges, tally, NOTE_MAX } from './hackathons.js';
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const hex = c => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#8f6bff');
+const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K' : String(n));
+const plural = (n, one, many = one + 's') => `${compact(n)} ${n === 1 ? one : many}`;
+const SVG = {
+  clock: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M12 2v3"/></svg>',
+  chat: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  bolt: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
+  flask: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6L4.5 19a1.3 1.3 0 0 0 1.1 2h12.8a1.3 1.3 0 0 0 1.1-2L14 9V3"/><path d="M7 15h10"/></svg>',
+  dot: '<span class="pulse" aria-hidden="true"></span>',
+};
+
+// "6h ago", printed by the server and kept fresh by the page script.
+function ago(t, n = Date.now()) {
+  const s = Math.max(0, (n - t) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+const left = ms => { const m = Math.max(0, Math.floor(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
+  return d ? `${d}d ${h}h` : `${h}h ${m % 60}m`; };
+
+// What a hackathon is called by length: "48h jam", "7-day jam".
+function length(h) {
+  if (!h.vote_open || !h.vote_close) return null;
+  const hrs = Math.round((h.vote_close - h.vote_open) / 3600e3);
+  return hrs <= 96 ? { short: `${hrs}h jam`, big: `${hrs} hour jam` } : { short: `${Math.round(hrs / 24)}-day jam`, big: `${Math.round(hrs / 24)} day jam` };
+}
+const STATE = { upcoming: ['Soon', 'soon'], voting: ['Open', 'open'], closed: ['Closed', 'closed'] };
+
+function art(g, cls = 'cv') {
+  const img = coverSrc(g);
+  return `<span class="${cls}" style="--c:${hex(g.color)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="poster">${esc(g.title)}</span>`}</span>`;
+}
+
+// Everything the pages show about entries: per game, its votes, plays and latest comments.
+async function entryStats(DB, hackSlugs, me) {
+  if (!hackSlugs.length) return [];
+  const q = hackSlugs.map(() => '?').join(',');
+  const rows = (await DB.prepare(`SELECT g.*, e.hackathon, e.added_at FROM hackathon_entries e JOIN games g ON g.slug = e.game WHERE e.hackathon IN (${q}) ORDER BY e.added_at DESC`).bind(...hackSlugs).all()).results;
+  if (!rows.length) return [];
+  const games = [...new Set(rows.map(r => r.slug))], gq = games.map(() => '?').join(',');
+  const [votes, plays, notes, mine, played] = await Promise.all([
+    DB.prepare(`SELECT hackathon, game, COUNT(*) AS n, AVG(stars) AS avg, SUM(note != '') AS c FROM hackathon_votes WHERE hackathon IN (${q}) GROUP BY hackathon, game`).bind(...hackSlugs).all(),
+    DB.prepare(`SELECT game, COUNT(*) AS n FROM plays WHERE game IN (${gq}) GROUP BY game`).bind(...games).all(),
+    DB.prepare(`SELECT v.hackathon, v.game, v.note, v.stars, v.track, v.at, p.* FROM hackathon_votes v JOIN players p ON p.id = v.player_id WHERE v.hackathon IN (${q}) AND v.note != '' ORDER BY v.at DESC LIMIT 300`).bind(...hackSlugs).all(),
+    me ? DB.prepare(`SELECT hackathon, game, stars, note FROM hackathon_votes WHERE player_id = ? AND hackathon IN (${q})`).bind(me.id, ...hackSlugs).all() : { results: [] },
+    me ? DB.prepare(`SELECT DISTINCT game FROM plays WHERE player_id = ? AND game IN (${gq})`).bind(me.id, ...games).all() : { results: [] },
+  ]);
+  const key = r => r.hackathon + '/' + (r.game || r.slug);
+  const V = new Map(votes.results.map(r => [key(r), r])), P = new Map(plays.results.map(r => [r.game, r.n]));
+  const M = new Map(mine.results.map(r => [key(r), r])), played_ = new Set(played.results.map(r => r.game));
+  const N = new Map();
+  for (const r of notes.results) { const k = key(r); if (!N.has(k)) N.set(k, []); N.get(k).push({ note: r.note, stars: r.stars, judge: r.track === 'judge', at: r.at, player: publicPlayer(r) }); }
+  return rows.map(g => {
+    const v = V.get(key(g)) || { n: 0, avg: null, c: 0 };
+    return { ...g, votes: v.n, avg: v.avg ? Math.round(v.avg * 10) / 10 : null, comments: v.c || 0, plays: P.get(g.slug) || 0,
+      notes: N.get(key(g)) || [], mine: M.get(key(g)) || null, played: played_.has(g.slug), tagList: (() => { try { return JSON.parse(g.tags || '[]'); } catch { return []; } })() };
+  });
+}
+
+function comment(n) {
+  return `<div class="cm"><span class="av"><img src="${esc(n.player.avatar)}" alt=""></span><div><div class="cmh"><a href="/u/${esc(n.player.id)}">${esc(n.player.name)}</a>${n.judge ? '<span class="tg">Judge</span>' : ''}<span class="mut" data-ago="${n.at}">${ago(n.at)}</span><span class="cms">${n.stars}★</span></div><p>“${esc(n.note)}”</p></div></div>`;
+}
+
+// One playtest card. vote: render the inline stars and comment box (the hackathon's own page).
+function playCard(e, h, { vote = false, me = null, showHack = false } = {}) {
+  const p = phase(h), open = p === 'voting';
+  const stars = [1, 2, 3, 4, 5].map(n => `<button type="button" data-s="${n}" aria-label="${n} star${n > 1 ? 's' : ''}"${e.mine && e.mine.stars >= n ? ' class="on"' : ''}${open ? '' : ' disabled'}>★</button>`).join('');
+  const hint = !open ? (p === 'upcoming' ? 'Voting opens soon. Play it now.' : e.mine ? `You voted ${e.mine.stars} of 5.` : 'Voting has closed.')
+    : !me ? `<a href="/signin?next=${encodeURIComponent('/hackathon/' + h.slug + '#e-' + e.slug)}">Sign in</a> to vote.`
+    : !e.played ? 'Play it first, then vote.' : e.mine ? `You voted ${e.mine.stars} of 5. Change it any time before voting closes.` : 'Tap the stars to vote.';
+  const notes = vote ? e.notes.slice(0, 3) : e.notes.slice(0, 1);
+  return `<article class="pc" id="e-${esc(e.slug)}" data-game="${esc(e.slug)}" data-hk="${esc(h.slug)}">
+<a class="pcov" href="/play/${esc(e.slug)}" target="_blank" rel="noopener" aria-label="Play ${esc(e.title)}">${art(e)}<span class="pl">${icon('play')}</span></a>
+<div class="pci"><h3>${esc(e.title)}</h3><div class="by">by ${esc(e.developer)} <i>|</i> <span data-ago="${e.added_at}">${ago(e.added_at)}</span>${showHack ? ` <i>|</i> <a href="/hackathon/${esc(h.slug)}">${esc(h.title)}</a>` : ''}</div>
+<p>${esc(e.blurb || 'A hackathon entry.')}</p>${e.tagList.length ? `<div class="tags">${e.tagList.slice(0, 3).map(t => `<span>${esc(String(t).replace(/\b\w/g, m => m.toUpperCase()))}</span>`).join('')}</div>` : ''}</div>
+<div class="pca"><a class="b lime sm" href="/play/${esc(e.slug)}" target="_blank" rel="noopener">${icon('play')}<span>Play build</span></a>
+${vote ? '' : `<a class="b out sm" href="/hackathon/${esc(h.slug)}#e-${esc(e.slug)}">${icon('star')}<span>Vote</span>${e.avg ? `<b>${e.avg.toFixed(1)}★</b>` : ''}</a>`}
+<span class="st">${icon('pad')}${plural(e.plays, 'play')}</span><span class="st">${SVG.chat}${plural(e.comments, 'comment')}</span>${vote ? `<span class="st">${icon('star')}${e.avg ? `${e.avg.toFixed(1)}★ · ` : ''}${plural(e.votes, 'vote')}</span>` : ''}</div>
+${vote ? `<div class="pcv"><div class="stars" role="group" aria-label="Your vote for ${esc(e.title)}">${stars}</div>${open && me && e.played ? `<textarea rows="2" maxlength="${NOTE_MAX}" placeholder="A comment for the developer (optional): what worked, what broke" aria-label="Comment">${esc(e.mine?.note || '')}</textarea>` : ''}<span class="hint">${hint}</span></div>` : ''}
+${notes.length ? `<div class="pcc">${notes.map(comment).join('')}</div>` : ''}</article>`;
+}
+
+function shell({ me, title, desc, path, body, scripts = '', robots }) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${robots ? `<meta name="robots" content="${esc(robots)}">` : ''}${GA4_HEAD}
+<meta property="og:site_name" content="RookieGamers"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:type" content="website"><meta property="og:url" content="${esc(canonical(path))}"><meta property="og:image" content="${esc(canonical('/img/og.jpg'))}"><meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="${esc(canonical(path))}"><meta name="theme-color" content="#0b0b0b">
+<link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/home.css"><link rel="stylesheet" href="/hackathons.css"></head><body class="rg-home rg-hk">
+${rail(me, '/hackathons')}
+<div class="main">
+<header class="bar"><a class="b out" href="/hackathons">${icon('star')}<span>Hackathons</span></a>
+<div class="acts"><a class="b ai" href="/dev">${icon('upload')}<span>Submit a game</span></a>
+${me ? `<a class="b me" href="/u/${esc(me.id)}#inventory"><span class="av${me.frame ? ` fr-${esc(me.frame)}` : ''}"><img src="${esc(me.avatar)}" alt=""></span><span>${esc(me.name)}</span></a>` : `<a class="b out" href="/signin?next=${encodeURIComponent(path)}">${icon('user')}<span>Sign In</span></a>`}</div></header>
+<main class="hk">${body}</main>
+<footer class="ft"><span>RookieGamers</span>${FOOTER_LINKS.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}</footer>
+</div>
+<script>${CLIENT}</script>${scripts}
+</body></html>`;
+}
+
+// Countdowns tick and "6h ago" stays fresh; times show in the player's own time zone.
+const CLIENT = `(()=>{const left=ms=>{const m=Math.max(0,Math.floor(ms/6e4)),d=Math.floor(m/1440),h=Math.floor(m%1440/60);return d?d+'d '+h+'h':h+'h '+(m%60)+'m'};
+const ago=t=>{const s=Math.max(0,(Date.now()-t)/1e3);return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':Math.floor(s/86400)+'d ago'};
+const tick=()=>{document.querySelectorAll('[data-until]').forEach(e=>{const ms=+e.dataset.until-Date.now();e.textContent=ms>0?left(ms):'now'});document.querySelectorAll('[data-ago]').forEach(e=>e.textContent=ago(+e.dataset.ago))};
+document.querySelectorAll('time[data-t]').forEach(e=>e.textContent=new Date(+e.dataset.t).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}));tick();setInterval(tick,3e4)})();`;
+
+function clock(h, n) {
+  const p = phase(h, n), L = length(h);
+  const until = p === 'upcoming' ? h.vote_open : h.vote_close;
+  const label = p === 'upcoming' ? 'Voting opens in' : p === 'voting' ? 'Voting ends in' : 'Voting closed';
+  return `<a class="clock" href="/hackathon/${esc(h.slug)}"><span class="tape">${SVG.clock}<b>${esc(L ? L.big : 'Game jam')}</b></span>
+<span class="ends">${icon('flame')}<span><small>${label}</small>${until && p !== 'closed' ? `<b data-until="${until}">${left(until - n)}</b>` : `<b class="sm">${p === 'closed' ? 'Results are in' : 'No end date'}</b>`}</span></span><span class="cn">${esc(h.title)}</span></a>`;
+}
+
+function collage(list) {
+  const pics = list.slice(0, 3);
+  if (!pics.length) return '<div class="collage none"><span class="poster">Your game here</span></div>';
+  return `<div class="collage n${pics.length}">${pics.map((g, i) => `<a class="ph p${i}" href="/play/${esc(g.slug)}" aria-label="${esc(g.title)}">${art(g)}</a>`).join('')}</div>`;
+}
+
+function feedItem(f) {
+  return `<li><span class="av"><img src="${esc(f.avatar)}" alt=""></span><div><div class="fh"><span>${f.text}</span><span class="mut" data-ago="${f.at}">${ago(f.at)}</span></div>${f.quote ? `<p>“${esc(f.quote)}”</p>` : ''}</div></li>`;
+}
+
+async function feed(DB, slugs, limit = 6) {
+  if (!slugs.length) return [];
+  const q = slugs.map(() => '?').join(',');
+  const [votes, adds] = await Promise.all([
+    DB.prepare(`SELECT v.*, g.title AS gtitle, p.* , v.at AS vat FROM hackathon_votes v JOIN players p ON p.id = v.player_id JOIN games g ON g.slug = v.game WHERE v.hackathon IN (${q}) ORDER BY v.at DESC LIMIT ?`).bind(...slugs, limit).all(),
+    DB.prepare(`SELECT e.added_at, e.game, g.title, g.color, g.cover, g.kind, h.title AS htitle FROM hackathon_entries e JOIN games g ON g.slug = e.game JOIN hackathons h ON h.slug = e.hackathon WHERE e.hackathon IN (${q}) ORDER BY e.added_at DESC LIMIT ?`).bind(...slugs, limit).all(),
+  ]);
+  const items = votes.results.map(r => { const p = publicPlayer(r);
+    return { at: r.vat, avatar: p.avatar, text: `<b>${esc(p.name)}</b>${r.track === 'judge' ? ' <span class="tg">Judge</span>' : ''} ${r.note ? 'left feedback on' : `gave ${r.stars}★ to`} <b>${esc(r.gtitle)}</b>`, quote: r.note || '' }; })
+    .concat(adds.results.map(r => ({ at: r.added_at, avatar: coverSrc(r) || '/brand/rg-mark-64.png', text: `<b>${esc(r.title)}</b> joined <b>${esc(r.htitle)}</b>` })));
+  return items.sort((a, b) => b.at - a.at).slice(0, limit);
+}
+
+function testers(e, h) {
+  if (!e) return '';
+  const need = Math.max(0, 10 - e.votes);
+  return `<section class="side tst"><h2>${icon('users')}Looking for testers</h2><div class="tcard"><a class="tcov" href="/play/${esc(e.slug)}" target="_blank" rel="noopener">${art(e)}<b class="ttl">${esc(e.title)}</b></a>
+<div class="tb"><div class="tby"><span>by ${esc(e.developer)}</span>${need ? `<span class="need">${SVG.flask}Needs ${need} more playtest${need === 1 ? '' : 's'}</span>` : ''}</div><p>${esc(e.blurb || '')}</p>
+<div class="tact"><a class="b lime" href="/play/${esc(e.slug)}" target="_blank" rel="noopener">${icon('users')}<span>Join playtest</span></a><a class="b out sq" href="/hackathon/${esc(h.slug)}#e-${esc(e.slug)}" aria-label="Comments">${SVG.chat}<span>${e.comments}</span></a></div></div></div></section>`;
+}
+
+export async function hackathonsPage(DB, req) {
+  const n = Date.now();
+  const me = await viewer(DB, req);
+  const hacks = (await DB.prepare(`SELECT h.*, (SELECT COUNT(*) FROM hackathon_entries e WHERE e.hackathon = h.slug) AS entries,
+    (SELECT COUNT(*) FROM hackathon_votes v WHERE v.hackathon = h.slug) AS votes, (SELECT MAX(at) FROM hackathon_votes v WHERE v.hackathon = h.slug) AS last FROM hackathons h WHERE h.published = 1`).all()).results;
+  const live = hacks.filter(h => phase(h, n) !== 'closed');
+  const show = live.length ? live : hacks;
+  const [ents, testersN, fd] = await Promise.all([entryStats(DB, show.map(h => h.slug), me),
+    DB.prepare('SELECT COUNT(DISTINCT v.player_id) AS n FROM hackathon_votes v JOIN hackathons h ON h.slug = v.hackathon WHERE h.published = 1').first().then(r => r?.n || 0),
+    feed(DB, hacks.map(h => h.slug))]);
+  const H = Object.fromEntries(hacks.map(h => [h.slug, h]));
+  const featured = [...live].sort((a, b) => (phase(a, n) === 'voting' ? a.vote_close || Infinity : 1e15 + (a.vote_open || 0)) - (phase(b, n) === 'voting' ? b.vote_close || Infinity : 1e15 + (b.vote_open || 0)))[0] || hacks.sort((a, b) => (b.vote_close || 0) - (a.vote_close || 0))[0];
+  const open = ents.filter(e => phase(H[e.hackathon], n) === 'voting');
+  const needy = [...(open.length ? open : ents)].sort((a, b) => a.votes - b.votes || b.added_at - a.added_at)[0];
+  const impact = me ? await Promise.all([
+    DB.prepare('SELECT COUNT(DISTINCT p.game) AS n FROM plays p JOIN hackathon_entries e ON e.game = p.game WHERE p.player_id = ?').bind(me.id).first(),
+    DB.prepare('SELECT COUNT(*) AS n FROM hackathon_votes WHERE player_id = ?').bind(me.id).first()]) : null;
+  const chCard = h => { const p = phase(h, n), [sl, sc] = STATE[p], L = length(h), first = ents.find(e => e.hackathon === h.slug);
+    return `<article class="ch" data-votes="${h.votes}" data-new="${h.created_at}" data-close="${p === 'closed' ? 9e15 : h.vote_close || 8e15}"><a class="chart" href="/hackathon/${esc(h.slug)}" style="--c:${hex(first?.color)}">${first && coverSrc(first) ? `<img src="${esc(coverSrc(first))}" alt="" loading="lazy">` : `<span class="poster">${esc(h.title)}</span>`}</a>
+<div class="chb"><h3>${esc(h.title)}</h3><p>${esc((h.blurb || '').split('\n')[0] || 'Make something weird.')}</p><div class="pills">${L ? `<span class="pill-g">${SVG.bolt}${esc(L.short)}</span>` : ''}<span class="pill-s ${sc}">${sl}</span>${h.prize ? `<span class="pill-p">${esc(h.prize)}</span>` : ''}</div>
+<div class="chf"><span class="st">${icon('cube')}${plural(h.entries, 'entry', 'entries')}</span><a class="b lime sm" href="/hackathon/${esc(h.slug)}"><span>View hackathon</span>${icon('chev', 'sm')}</a></div></div></article>`; };
+  const sorted = [...hacks].sort((a, b) => b.votes - a.votes || (b.last || 0) - (a.last || 0));
+  const body = `<div class="hkgrid"><div class="hkmain">
+<section class="hero2"><div class="ht"><h1>Build weird.<br><span class="ul">Play together.</span></h1><p>Jam a game. Let the community break it.<br>Play the entries, vote, and tell the devs what you found.</p>
+<div class="cta2"><a class="b lime big" href="/dev">${icon('plus')}<span>Enter a game</span></a><a class="b out big" href="#playtest">${icon('pad')}<span>Find a game to test</span></a></div></div>
+${collage(ents.filter(e => coverSrc(e)).concat(ents.filter(e => !coverSrc(e))))}
+<div class="stats"><span>${SVG.bolt}<b>${live.length}</b><small>active ${live.length === 1 ? 'hackathon' : 'hackathons'}</small></span><span>${icon('cube')}<b>${compact(ents.length)}</b><small>playable entries</small></span><span>${icon('users')}<b>${compact(testersN)}</b><small>community testers</small></span></div></section>
+<section class="sec"><div class="sh2"><h2>Hackathons worth losing sleep over</h2>${hacks.length > 1 ? `<div class="tabs2" role="group" aria-label="Sort"><button type="button" class="on" data-sort="votes" aria-pressed="true">Trending</button><button type="button" data-sort="new" aria-pressed="false">New</button><button type="button" data-sort="close" aria-pressed="false">Closing soon</button></div>` : ''}</div>
+${hacks.length ? `<div class="chs" id="chs">${sorted.map(chCard).join('')}</div>` : '<p class="empty2">No hackathons yet. The first one is on its way.</p>'}</section>
+<section class="sec" id="playtest"><div class="sh2"><h2>Playtest something new</h2></div>
+${ents.length ? `<div class="pcs">${ents.slice(0, 12).map(e => playCard(e, H[e.hackathon], { me, showHack: hacks.length > 1 })).join('')}</div>` : '<p class="empty2">Entries show up here as soon as they are added.</p>'}</section>
+</div>
+<aside class="hkside">${featured ? clock(featured, n) : ''}
+${impact ? `<section class="side imp"><h2>Your impact</h2><div><span>${icon('play')}<b>${impact[0]?.n || 0}</b> playtests</span><span>${icon('star')}<b>${impact[1]?.n || 0}</b> votes</span></div><p>You're helping games get better. Keep it up!</p></section>` : ''}
+<section class="side feed"><h2>${SVG.dot}Happening now</h2>${fd.length ? `<ul>${fd.map(feedItem).join('')}</ul>` : '<p class="mut">Votes and comments show up here live.</p>'}</section>
+${testers(needy, needy ? H[needy.hackathon] : null)}</aside></div>`;
+  const sortJS = `<script>(()=>{const box=document.getElementById('chs');document.querySelectorAll('[data-sort]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-sort]').forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b)});const k=b.dataset.sort,c=[...box.children];
+c.sort((x,y)=>k==='votes'?y.dataset.votes-x.dataset.votes:k==='new'?y.dataset.new-x.dataset.new:x.dataset.close-y.dataset.close);c.forEach(e=>box.append(e))})})();</script>`;
+  return html(shell({ me, title: 'Hackathons · RookieGamers', desc: 'RookieGamers hackathons: jam a game, play the entries, vote and leave feedback for the devs.', path: '/hackathons', body, scripts: sortJS }));
+}
+
+export async function hackathonPage(DB, req, slug, isAdmin) {
+  const h = await getHackathon(DB, slug);
+  const me = await viewer(DB, req);
+  if (!h || (!h.published && !(me && isAdmin(me.id)))) return null;
+  const n = Date.now(), p = phase(h, n);
+  const [ents, jury, t, fd] = await Promise.all([entryStats(DB, [slug], me), judges(DB, slug), tally(DB, slug), feed(DB, [slug], 8)]);
+  const amJudge = !!me && jury.some(j => j.id === me.id);
+  const testersN = (await DB.prepare('SELECT COUNT(DISTINCT player_id) AS n FROM hackathon_votes WHERE hackathon = ?').bind(slug).first())?.n || 0;
+  const votesN = ents.reduce((s, e) => s + e.votes, 0);
+  const G = Object.fromEntries(ents.map(e => [e.slug, e]));
+  const podium = (track, label) => `<div class="pod"><h3>${label}</h3>${t[track].length ? `<ol>${t[track].slice(0, 3).map((r, i) => { const e = G[r.game] || { slug: r.game, title: r.game };
+    return `<li class="r${i + 1}"><a href="/play/${esc(e.slug)}">${art(e)}<span class="rk">${i + 1}</span></a><div><b>${esc(e.title)}</b><small>${r.avg.toFixed(2)}★ · ${plural(r.votes, 'vote')}</small></div></li>`; }).join('')}</ol>` : '<p class="mut">No votes.</p>'}</div>`;
+  const needy = [...ents].sort((a, b) => a.votes - b.votes)[0];
+  const body = `<div class="hkgrid"><div class="hkmain">
+<p class="crumb"><a href="/hackathons">${icon('chev', 'sm back')}All hackathons</a></p>
+<section class="hero2 one"><div class="ht">${h.published ? '' : '<p class="note err">Not published: only admins can see this page.</p>'}<h1>${esc(h.title)}</h1>
+${h.blurb ? `<p class="about">${esc(h.blurb)}</p>` : ''}
+<div class="pills">${length(h) ? `<span class="pill-g">${SVG.bolt}${esc(length(h).short)}</span>` : ''}<span class="pill-s ${STATE[p][1]}">${STATE[p][0]}</span>${h.prize ? `<span class="pill-p">Prize: ${esc(h.prize)}</span>` : ''}</div>
+<div class="cta2"><a class="b lime big" href="#entries">${icon('pad')}<span>Play the entries</span></a><a class="b out big" href="/dev">${icon('plus')}<span>Enter a game</span></a></div></div>
+${collage(ents.filter(e => coverSrc(e)).concat(ents.filter(e => !coverSrc(e))))}
+<div class="stats"><span>${icon('cube')}<b>${ents.length}</b><small>${ents.length === 1 ? 'entry' : 'entries'}</small></span><span>${icon('star')}<b>${compact(votesN)}</b><small>votes</small></span><span>${icon('users')}<b>${compact(testersN)}</b><small>testers</small></span></div></section>
+${amJudge ? '<div class="judge">You\'re a judge. Your votes count on the judges\' board.</div>' : ''}
+${p === 'closed' ? `<section class="sec"><div class="sh2"><h2>Results</h2></div><div class="pods">${podium('judge', 'Judges\' pick')}${podium('audience', 'Audience pick')}</div></section>` : ''}
+<section class="sec" id="entries"><div class="sh2"><h2>${p === 'closed' ? 'The entries' : 'Play, then vote'}</h2><p class="mut">Judges and the audience vote on separate boards, 1 to 5 stars. ${p === 'closed' ? '' : 'Results go up when voting closes.'}</p></div>
+${ents.length ? `<div class="pcs">${ents.map(e => playCard(e, h, { vote: true, me })).join('')}</div>` : '<p class="empty2">No entries yet.</p>'}</section>
+</div>
+<aside class="hkside">${clock(h, n)}
+<section class="side feed"><h2>${SVG.dot}Happening now</h2>${fd.length ? `<ul>${fd.map(feedItem).join('')}</ul>` : '<p class="mut">Votes and comments show up here live.</p>'}</section>
+${p === 'voting' ? testers(needy, h) : ''}
+${jury.length ? `<section class="side jury"><h2>${icon('shield')}Judges</h2><div>${jury.map(j => `<a href="/u/${esc(j.id)}"><span class="av"><img src="${esc(j.avatar)}" alt=""></span><span>${esc(j.name)}<small>Lv ${j.level}</small></span></a>`).join('')}</div></section>` : ''}
+</aside></div>`;
+  const voteJS = p === 'voting' && me ? `<script>document.querySelectorAll('.pc').forEach(e=>{const g=e.dataset.game,msg=e.querySelector('.hint'),note=e.querySelector('textarea'),bs=[...e.querySelectorAll('.stars button')];let cur=bs.filter(b=>b.classList.contains('on')).length;
+ const send=async n=>{msg.textContent='Saving...';try{const r=await fetch('/api/hackathons/'+e.dataset.hk+'/vote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:g,stars:n,note:note?note.value:''})});const j=await r.json().catch(()=>({}));
+  if(!r.ok){msg.textContent=j.error||'Could not save.';return}cur=n;bs.forEach(b=>b.classList.toggle('on',+b.dataset.s<=n));msg.textContent='You voted '+n+' of 5. Change it any time before voting closes.'}catch(err){msg.textContent='Could not save. Try again.'}};
+ bs.forEach(b=>b.onclick=()=>send(+b.dataset.s));if(note)note.onchange=()=>{if(cur)send(cur);else msg.textContent='Pick your stars to send the comment.'}});</script>` : '';
+  return html(shell({ me, title: `${h.title} · RookieGamers hackathon`, desc: (h.blurb || '').slice(0, 160) || `Play the ${h.title} entries on RookieGamers and vote.`, path: '/hackathon/' + slug, body, scripts: voteJS, robots: h.published ? undefined : 'noindex' }));
+}

@@ -6,7 +6,8 @@ import { migrate } from '../src/db.js';
 import { newSession } from '../src/auth.js';
 
 register('./md-loader.mjs', import.meta.url);
-const { hackathonAdmin, castVote, tally, hackathonsPage, hackathonPage, adminHackathonsSection } = await import('../src/hackathons.js');
+const { hackathonAdmin, castVote, tally, adminHackathonsSection } = await import('../src/hackathons.js');
+const { hackathonsPage, hackathonPage } = await import('../src/hackathon-pages.js');
 const { default: worker } = await import('../src/worker.js');
 
 const A = 'p' + 'a'.repeat(20), B = 'p' + 'b'.repeat(20);
@@ -98,5 +99,5 @@ test('hackathons: worker routes, admin-only API, voting needs a session', async 
   assert.equal(r.status, 200);
   assert.equal((await r.json()).track, 'audience');
   const page = await (await go('/hackathon/jam', { headers: { cookie: 'rg_sid=' + sid } })).text();
-  assert.match(page, /Your vote: 5 of 5/);
+  assert.match(page, /You voted 5 of 5/);
 });

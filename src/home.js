@@ -90,7 +90,7 @@ ${tags.length ? `<div class="tags">${tags.map(t => `<span>${esc(t.replace(/\b\w/
 export function rail(me, active) {
   const items = [
     ['/', 'Discover', 'compass'], ['/?sort=new', 'New Games', 'flame'], ['/?cat=multiplayer', 'Multiplayer', 'users'],
-    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/hackathons', 'Hackathons', 'star'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Creator Studio', 'wand'],
+    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/hackathons', 'Hacka\u00adthons', 'star'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Creator Studio', 'wand'],
   ];
   return `<aside class="rail" aria-label="Sections">
 ${items.map(([h, l, ic]) => `<a href="${esc(h)}"${h === active ? ' class="on" aria-current="page"' : ''}>${icon(ic)}<span>${l}</span></a>`).join('')}

@@ -121,6 +121,12 @@ test('hackathons: unpublished entries play from /play but stay off the catalog',
   assert.match(page, /noindex/);
   assert.equal(await (await go('/hosted/draft/')).text(), '<h1>draft</h1>');
   assert.doesNotMatch(await (await go('/sitemap.xml')).text(), /draft/);
+  // When voting closes, unpublished entries close too, unless the hackathon keeps them open.
+  await admin(DB, 'POST', '', { slug: 'jam', title: 'Jam', voteOpen: t - 7200e3, voteClose: t - 1000, published: true });
+  assert.equal((await go('/play/draft')).status, 404);
+  assert.match(await (await go('/hackathon/jam')).text(), /Closed/);
+  await admin(DB, 'POST', '', { slug: 'jam', title: 'Jam', voteOpen: t - 7200e3, voteClose: t - 1000, published: true, keepOpen: true });
+  assert.equal((await go('/play/draft')).status, 200);
   // Unpublishing the hackathon hides the entry again.
   await admin(DB, 'POST', '', { slug: 'jam', title: 'Jam', published: false });
   assert.equal((await go('/play/draft')).status, 404);

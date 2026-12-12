@@ -128,9 +128,9 @@ async function saveHackathon(DB, b) {
   const blurb = String(b.blurb ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, 2000);
   const prize = cleanText(b.prize, 200);
   const t = now();
-  await DB.prepare(`INSERT INTO hackathons (slug, title, blurb, prize, vote_open, vote_close, published, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (slug) DO UPDATE SET title = excluded.title, blurb = excluded.blurb, prize = excluded.prize, vote_open = excluded.vote_open, vote_close = excluded.vote_close, published = excluded.published`)
-    .bind(slug, title, blurb, prize, open, close, b.published ? 1 : 0, t).run();
+  await DB.prepare(`INSERT INTO hackathons (slug, title, blurb, prize, vote_open, vote_close, published, keep_open, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (slug) DO UPDATE SET title = excluded.title, blurb = excluded.blurb, prize = excluded.prize, vote_open = excluded.vote_open, vote_close = excluded.vote_close, published = excluded.published, keep_open = excluded.keep_open`)
+    .bind(slug, title, blurb, prize, open, close, b.published ? 1 : 0, b.keepOpen ? 1 : 0, t).run();
   return { ok: true, slug };
 }
 
@@ -151,6 +151,7 @@ const hackForm = (h, games, chosen, jury, t, title) => {
   const tr = (track, label) => `<p class="small"><b>${label}:</b> ${t[track].length ? t[track].map(r => `${esc(title[r.game] || r.game)} ${r.avg.toFixed(2)}★ (${r.votes})`).join(' · ') : 'no votes yet'}</p>`;
   const isNew = !h;
   h = h || {};
+  const score = slug => ['judge', 'audience'].map(k => { const r = t[k].find(x => x.game === slug); const rank = t[k].indexOf(r) + 1; return r ? `${k === 'judge' ? 'Judges' : 'Audience'} #${rank} (${r.avg.toFixed(2)}★, ${r.votes})` : ''; }).filter(Boolean).join(' · ') || 'no votes';
   return `<details class="panel adm hk-form"${isNew ? ' open' : ''} data-hk="${esc(h.slug || '')}"><summary><b>${isNew ? 'New hackathon' : esc(h.title)}</b>${isNew ? '' : ` <span class="muted">/hackathon/${esc(h.slug)}</span> ${h.published ? `<span class="st st-live">${phase(h) === 'voting' ? 'Voting' : phase(h) === 'closed' ? 'Closed' : 'Upcoming'}</span>` : '<span class="st">Not published</span>'}`}</summary>
 <form class="form gf">
 <label>Title<input name="title" required maxlength="80" value="${esc(h.title || '')}" placeholder="Like Winter Jam 2026"></label>
@@ -159,13 +160,16 @@ ${isNew ? '<label>Link name (rookiegamers.com/hackathon/...)<input name="slug" r
 <label>Prize (optional)<input name="prize" maxlength="200" value="${esc(h.prize || '')}"></label>
 <div class="acts"><label>Voting opens<input type="datetime-local" name="voteOpen" data-ms="${h.vote_open || ''}"></label><label>Voting closes<input type="datetime-local" name="voteClose" data-ms="${h.vote_close || ''}"></label></div>
 <label class="chk"><input type="checkbox" name="published"${h.published ? ' checked' : ''}> Published (shows on /hackathons)</label>
-${isNew ? '' : `<fieldset class="box"><legend>Entries</legend><p class="muted">Tick the games in this hackathon. Unpublished games can be played from the hackathon too, and stay off the rest of the site until you publish them.</p>
+<label class="chk"><input type="checkbox" name="keepOpen"${h.keep_open ? ' checked' : ''}> Keep unpublished entries playable after voting closes (off: they close with the voting, and only the ones you publish stay up)</label>
+${isNew ? '' : `<fieldset class="box"><legend>Entries</legend><p class="muted">Tick the games in this hackathon. Unpublished games can be played from the hackathon while voting is open, and stay off the rest of the site until you publish them.</p>
 <div class="hk-games">${games.map(g => `<label class="chk"><input type="checkbox" value="${esc(g.slug)}"${chosen.has(g.slug) ? ' checked' : ''}> ${esc(g.title)}${g.live ? '' : ' <span class="muted">(not published)</span>'}</label>`).join('')}</div></fieldset>`}
 <div class="acts"><button class="btn" type="submit">${isNew ? 'Make hackathon' : 'Save'}</button>${isNew ? '' : `<a class="btn ghost" href="/hackathon/${esc(h.slug)}" target="_blank">View</a><button class="btn ghost" type="button" data-del>Delete</button>`}<span class="msg"></span></div>
 </form>
 ${isNew ? '' : `<div class="team gf"><h3>Judges (test players)</h3><p class="muted">Their votes go on the judges' board. Everyone else who votes is the audience. Changes here save right away.</p>
 ${jury.length ? jury.map(j => `<div class="mem"><img src="${esc(j.avatar)}" alt=""><a href="/u/${esc(j.id)}" target="_blank">${esc(j.name)}</a><button class="btn ghost small" type="button" data-out="${esc(j.id)}">Remove</button></div>`).join('') : '<p class="muted">No judges yet.</p>'}
 <div class="acts"><input data-q placeholder="Find a player by name, or paste their profile link" aria-label="Find a player"></div><div class="found acts"></div><span class="tmsg"></span>
+<h3>Entries: publish or take down</h3><p class="muted">Publish puts a game on RookieGamers for good (like the winners). Take down makes it unpublished again.${h.keep_open ? '' : ' Unpublished entries stop being playable when voting closes.'}</p>
+${t.entries.length ? t.entries.map(g => `<div class="mem" data-entry="${esc(g.slug)}"><a href="/play/${esc(g.slug)}" target="_blank">${esc(g.title)}</a><span class="st ${g.live ? 'st-live' : ''}">${g.live ? 'Published' : 'Not published'}</span><span class="muted small">${score(g.slug)}</span>${g.live ? '<button class="btn ghost small" type="button" data-entry-act="unpublish">Take down</button>' : '<button class="btn small" type="button" data-entry-act="publish">Publish</button>'}<span class="emsg small"></span></div>`).join('') : '<p class="muted">No entries yet.</p>'}
 <h3>Votes so far</h3>${tr('judge', 'Judges')}${tr('audience', 'Audience')}
 ${t.notes.length ? `<h3>Comments</h3>${t.notes.map(n => `<p class="small"><b>${esc(n.name)}</b> on ${esc(title[n.game] || n.game)} (${n.stars}★): ${esc(n.note)}</p>`).join('')}` : ''}</div>`}
 </details>`;
@@ -177,11 +181,11 @@ export async function adminHackathonsSection(DB, games) {
   const forms = await Promise.all(list.map(async h => {
     const [ents, jury, t, notes] = await Promise.all([entries(DB, h.slug), judges(DB, h.slug), tally(DB, h.slug),
       DB.prepare("SELECT v.game, v.stars, v.note, p.name FROM hackathon_votes v JOIN players p ON p.id = v.player_id WHERE v.hackathon = ? AND v.note != '' ORDER BY v.at DESC LIMIT 100").bind(h.slug).all().then(r => r.results)]);
-    t.notes = notes;
+    t.notes = notes; t.entries = ents;
     return hackForm(h, games, new Set(ents.map(g => g.slug)), jury, t, title);
   }));
   return `<style>.hk-form input[type=datetime-local]{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--text);font:15px system-ui,sans-serif;color-scheme:dark}.hk-games{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:4px 12px;width:100%}</style><h2>Hackathons</h2><p class="muted">Set up a hackathon, tick its games and pick judges. Judges and the audience vote separately; results go public on <a href="/hackathons" target="_blank">/hackathons</a> when voting closes.</p>
-${forms.join('')}${hackForm(null, games, new Set(), [], { judge: [], audience: [], notes: [] }, title)}`;
+${forms.join('')}${hackForm(null, games, new Set(), [], { judge: [], audience: [], notes: [], entries: [] }, title)}`;
 }
 
 // Needs helpersJS (api, say) first. Dates are typed in the admin's own time zone.
@@ -190,11 +194,14 @@ export const HACK_ADMIN_JS = `document.querySelectorAll('.hk-form').forEach(d=>{
  f.querySelectorAll('[data-ms]').forEach(i=>{if(i.dataset.ms)i.value=loc(i.dataset.ms)});
  const ms=v=>v?new Date(v).getTime():null;
  f.onsubmit=async e=>{e.preventDefault();const x=new FormData(f);say(msg,'Saving...');try{
-  const s=slug||x.get('slug');await api('POST','/hackathons',{slug:s,title:x.get('title'),blurb:x.get('blurb'),prize:x.get('prize'),voteOpen:ms(x.get('voteOpen')),voteClose:ms(x.get('voteClose')),published:!!x.get('published')});
+  const s=slug||x.get('slug');await api('POST','/hackathons',{slug:s,title:x.get('title'),blurb:x.get('blurb'),prize:x.get('prize'),voteOpen:ms(x.get('voteOpen')),voteClose:ms(x.get('voteClose')),published:!!x.get('published'),keepOpen:!!x.get('keepOpen')});
   if(slug)await api('POST','/hackathons/'+slug+'/entries',{games:[...f.querySelectorAll('.hk-games input:checked')].map(i=>i.value)});
   location.reload()}catch(err){say(msg,err.message,1)}};
  if(!slug)return;
  f.querySelector('[data-del]').onclick=async()=>{if(!confirm('Delete this hackathon and all its votes?'))return;try{await api('DELETE','/hackathons/'+slug);location.reload()}catch(err){say(msg,err.message,1)}};
+ d.querySelectorAll('[data-entry-act]').forEach(b=>b.onclick=async()=>{const row=b.closest('[data-entry]'),m=row.querySelector('.emsg'),act=b.dataset.entryAct;
+  if(act==='unpublish'&&!confirm('Take this game down? It goes back to unpublished.'))return;say(m,'Working...');
+  try{const r=await api('POST','/games/'+row.dataset.entry+'/'+act,{});if(r.live===false&&r.problems&&r.problems.length)say(m,r.problems.join(' '),1);else location.reload()}catch(err){say(m,err.message,1)}});
  const tm=d.querySelector('.team'),tmsg=tm.querySelector('.tmsg'),q=tm.querySelector('[data-q]'),found=tm.querySelector('.found');
  tm.querySelectorAll('[data-out]').forEach(b=>b.onclick=async()=>{try{await api('DELETE','/hackathons/'+slug+'/judges/'+b.dataset.out);location.reload()}catch(err){say(tmsg,err.message,1)}});
  let t;q.oninput=()=>{clearTimeout(t);t=setTimeout(async()=>{found.innerHTML='';if(q.value.trim().length<2)return;try{const r=await api('GET','/hackathons/players?q='+encodeURIComponent(q.value.trim()));

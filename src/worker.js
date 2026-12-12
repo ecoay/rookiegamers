@@ -1,4 +1,4 @@
-import { db, monthKey, prevMonth, playableGame } from './db.js';
+import { db, monthKey, prevMonth, playableGame, THUMB_WIDTHS } from './db.js';
 import { emailVerify, socialStart, socialCallback, NETWORK_IDS } from './auth.js';
 import { EXTRA, extraStart, extraCallback, blueskyMetadata } from './social-extra.js';
 import { metaDeletion } from './account.js';
@@ -145,9 +145,11 @@ async function handle(req, env, ctx) {
     // Uploaded cover art and studio logos (src/dev.js). Names are unique per upload, so they cache forever.
     if ((m = path.match(/^\/(covers|logos)\/([a-z0-9-]{1,32})\/([a-z0-9]{12}\.(?:png|jpg|webp|gif|avif))$/))) {
       m = [m[0], m[2], m[3], m[1]];
+      const w = Number(url.searchParams.get('w'));
+      if (w && THUMB_WIDTHS.includes(w) && !m[2].endsWith('.gif')) return await sizedImage(env, `_${m[3]}/${m[1]}/${m[2]}`, w);
       const obj = env.GAMES && await env.GAMES.get(`_${m[3]}/${m[1]}/${m[2]}`);
       if (!obj) return new Response('Not found', { status: 404 });
-      return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || contentType(m[2]), 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } });
+      return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || contentType(m[2]), 'cache-control': IMMUTABLE, 'x-content-type-options': 'nosniff' } });
     }
     // /auth/oidc is SceneSpot; /auth/google, /auth/discord and the rest are social networks.
     if ((m = path.match(/^\/auth\/([a-z]{1,16})(\/callback)?$/)) && (m[1] === 'oidc' || NETWORK_IDS.includes(m[1]))) {
@@ -188,6 +190,36 @@ async function handle(req, env, ctx) {
     return asset;
   }
   return notFoundPage(DB, req);
+}
+
+const IMMUTABLE = 'public, max-age=31536000, immutable';
+// A cover or logo at a smaller width, as WebP (?w=320 and so on; THUMB_WIDTHS in src/db.js). The first
+// request resizes the original with the Images binding and keeps the copy in R2 under _thumbs/, so each
+// size is made once. Without the binding (local tests) or if resizing fails, the original is sent,
+// cached for an hour only, so the next try can make the small copy.
+async function sizedImage(env, key, w) {
+  const tkey = `_thumbs/${key.replace(/\.[a-z]+$/, '')}.w${w}.webp`;
+  const hit = env.GAMES && await env.GAMES.get(tkey);
+  if (hit) return new Response(hit.body, { headers: { 'content-type': hit.httpMetadata?.contentType || 'image/webp', 'cache-control': IMMUTABLE, 'x-content-type-options': 'nosniff' } });
+  const obj = env.GAMES && await env.GAMES.get(key);
+  if (!obj) return new Response('Not found', { status: 404 });
+  const type = obj.httpMetadata?.contentType || contentType(key);
+  if (env.IMAGES) {
+    try {
+      const bytes = await obj.arrayBuffer();
+      const out = await env.IMAGES.input(new Blob([bytes]).stream()).transform({ width: w, fit: 'scale-down' }).output({ format: 'image/webp', quality: 82 });
+      const small = await out.response().arrayBuffer();
+      // Keep whichever is smaller, so a tiny original is never swapped for a bigger copy.
+      const [body, ct] = small.byteLength < bytes.byteLength ? [small, 'image/webp'] : [bytes, type];
+      await env.GAMES.put(tkey, body, { httpMetadata: { contentType: ct } });
+      return new Response(body, { headers: { 'content-type': ct, 'cache-control': IMMUTABLE, 'x-content-type-options': 'nosniff' } });
+    } catch (e) {
+      console.error('resize failed', key, w, e && e.message);
+      const again = await env.GAMES.get(key);
+      return new Response(again && again.body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' } });
+    }
+  }
+  return new Response(obj.body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' } });
 }
 
 export default {

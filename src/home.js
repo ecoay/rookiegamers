@@ -3,7 +3,7 @@
 // pieces of art (public/img/hero.webp and web3-strip.webp) are the only images; everything else
 // is HTML and CSS. Filtering and search run in the browser over the games on the page.
 
-import { coverSrc } from './db.js';
+import { coverSrc, coverImg, sizedSrc } from './db.js';
 import { canonical, ldJSON, GA4_HEAD } from './seo/site.js';
 import { FOOTER_LINKS, HOME_JSONLD } from './seo/copy.js';
 import { gameListJSONLD } from './seo/dynamic.js';
@@ -67,11 +67,14 @@ const WALLET = {
 const compact = n => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'K' : String(n));
 const hex = c => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#8f6bff');
 
+// How wide a card is at each layout (public/home.css .grid), so the browser picks the 320 or 640 copy.
+const CARD_SIZES = '(max-width: 900px) 50vw, (max-width: 1400px) 23vw, (max-width: 2000px) 16vw, (max-width: 2600px) 12vw, (max-width: 3200px) 10vw, 8vw';
 function cover(g) {
   const img = coverSrc(g);
   const c = hex(g.color);
   // No cover yet: the title, poster-style, on the game's color.
-  return `<div class="cover" style="--c:${c}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="poster">${esc(g.title)}</span>`}</div>`;
+  const im = coverImg(img);
+  return `<div class="cover" style="--c:${c}">${img ? `<img src="${esc(im.src)}"${im.srcset ? ` srcset="${esc(im.srcset)}" sizes="${CARD_SIZES}"` : ''} alt="" width="248" height="155" loading="lazy" decoding="async">` : `<span class="poster">${esc(g.title)}</span>`}</div>`;
 }
 
 function gameCard(g) {
@@ -81,7 +84,7 @@ function gameCard(g) {
   const hay = [g.title, g.developer, g.studioInfo?.name, g.blurb, ...(g.tags || [])].join(' ').toLowerCase();
   return `<article class="gc" data-tags="${esc((g.tags || []).join('|').toLowerCase())}" data-wallet="${esc(g.wallet)}" data-q="${esc(hay)}" data-new="${g.isNew ? 1 : 0}" data-featured="${g.featured ? 1 : 0}">
 <a class="hit" href="/play/${esc(g.slug)}" aria-label="Play ${esc(g.title)}"></a>${cover(g)}${g.featured ? `<span class="feat">${icon('star')}Featured</span>` : ''}<span class="badge">${icon(ic)}${label}</span>
-<div class="gb"><h3>${esc(g.title)}</h3>${g.studioInfo ? `<a class="by" href="/studio/${esc(g.studioInfo.slug)}">${g.studioInfo.logo ? `<img src="${esc(g.studioInfo.logo)}" width="18" height="18" alt="" loading="lazy">` : ''}<span>${esc(g.studioInfo.name)}</span></a>` : ''}<p>${esc(g.blurb || 'A RookieGamers original.')}</p>
+<div class="gb"><h3>${esc(g.title)}</h3>${g.studioInfo ? `<a class="by" href="/studio/${esc(g.studioInfo.slug)}">${g.studioInfo.logo ? `<img src="${esc(sizedSrc(g.studioInfo.logo, 64))}" width="18" height="18" alt="" loading="lazy">` : ''}<span>${esc(g.studioInfo.name)}</span></a>` : ''}<p>${esc(g.blurb || 'A RookieGamers original.')}</p>
 ${tags.length ? `<div class="tags">${tags.map(t => `<span>${esc(t.replace(/\b\w/g, m => m.toUpperCase()))}</span>`).join('')}</div>` : '<div class="tags"></div>'}
 <div class="foot">${plays ? `<span class="stat" title="Plays in the last 30 days">${icon('play')}${compact(plays)} plays</span>` : g.isNew ? '<span class="stat new">New</span>' : '<span></span>'}<a class="pn" href="/play/${esc(g.slug)}">${icon('play')}Play Now</a></div></div></article>`;
 }
@@ -90,7 +93,7 @@ ${tags.length ? `<div class="tags">${tags.map(t => `<span>${esc(t.replace(/\b\w/
 export function rail(me, active) {
   const items = [
     ['/', 'Discover', 'compass'], ['/?sort=new', 'New Games', 'flame'], ['/?cat=multiplayer', 'Multiplayer', 'users'],
-    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/hackathons', 'Hacka\u00adthons', 'star'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Creator Studio', 'wand'],
+    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/hackathons', 'Hacka\u00adthons', 'star'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Publish', 'wand'],
   ];
   return `<aside class="rail" aria-label="Sections">
 ${items.map(([h, l, ic]) => `<a href="${esc(h)}"${h === active ? ' class="on" aria-current="page"' : ''}>${icon(ic)}<span>${l}</span></a>`).join('')}
@@ -113,20 +116,23 @@ export function homePage({ me, games, site }) {
 <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="preload" as="image" href="/img/hero.webp" imagesrcset="/img/hero-sm.webp 1086w, /img/hero.webp 2172w" imagesizes="(max-width: 900px) 100vw, calc(100vw - 120px)">
 <link rel="stylesheet" href="/home.css">${[...HOME_JSONLD, ...gameListJSONLD(games)].map(block => `<script type="application/ld+json">${ldJSON(block)}</script>`).join('')}</head><body class="rg-home">
+<a class="skip" href="#trending">Skip to games</a>
 ${rail(me, '/')}
 <div class="main">
 <header class="bar">
 <label class="search">${icon('search')}<input id="q" type="search" placeholder="Search games, creators, tags..." aria-label="Search games, creators, tags" autocomplete="off"><kbd>⌘K</kbd></label>
 <div class="acts">
-<a class="b ai" href="/dev#ai">${icon('sparkles')}<span>Customize with AI</span></a>
-${me ? `<a class="b me" href="/u/${esc(me.id)}#inventory"><span class="av${me.frame ? ` fr-${esc(me.frame)}` : ''}"><img src="${esc(me.avatar)}" alt=""></span><span>${esc(me.name)}</span></a>` : `<a class="b out" href="/signin?next=/">${icon('user')}<span>Sign In</span></a>`}
+<a class="b ai" href="/dev#ai" aria-label="Customize with AI">${icon('sparkles')}<span>Customize with AI</span></a>
+${me ? `<a class="b me" href="/u/${esc(me.id)}#inventory"><span class="av${me.frame ? ` fr-${esc(me.frame)}` : ''}"><img src="${esc(me.avatar)}" alt=""></span><span>${esc(me.name)}</span></a>` : `<a class="b out" href="/signin?next=/" aria-label="Sign in">${icon('user')}<span>Sign In</span></a>`}
 <button class="b lime" type="button" id="walletBtn">${icon('wallet')}<span>Connect Wallet</span></button>
 </div></header>
 
+<main id="main">
+<h1 class="vh">RookieGamers: play something weird. Free indie web games, instant play.</h1>
 <section class="hero" aria-label="RookieGamers: play something weird. Indie games, instant play.">
-<img src="/img/hero.webp" srcset="/img/hero-sm.webp 1086w, /img/hero.webp 2172w" sizes="(max-width: 900px) 100vw, calc(100vw - 120px)" alt="RookieGamers. Play something weird. Indie games. Instant play." width="2172" height="724">
+<img fetchpriority="high" decoding="async" src="/img/hero.webp" srcset="/img/hero-sm.webp 1086w, /img/hero.webp 2172w" sizes="(max-width: 900px) 100vw, calc(100vw - 120px)" alt="RookieGamers. Play something weird. Indie games. Instant play." width="2172" height="724">
 <div class="streams" id="streams" aria-live="polite"><a class="st1 slot" href="/twitch" aria-label="Become a featured streamer: add Rookie Gamers Bot to your Twitch channel"><img src="/img/streamer-slot.webp" alt="Become a featured streamer. Your channel here." width="640" height="640" loading="lazy"></a><a class="st2 slot" href="/twitch" aria-label="Become a featured streamer: add Rookie Gamers Bot to your Twitch channel"><img src="/img/streamer-slot.webp" alt="Become a featured streamer. Your channel here." width="640" height="640" loading="lazy"></a></div>
-<div class="cta"><a class="b lime big" href="#trending">${icon('play')}<span>Explore Games</span>${icon('chev', 'sm')}</a><a class="b out big" href="/dev">${icon('upload')}<span>Submit a Game</span></a></div>
+<div class="cta"><a class="b lime big" href="#trending">${icon('play')}<span>Explore Games</span>${icon('chev', 'sm')}</a><a class="b out big" href="/dev">${icon('upload')}<span>Publish a Game</span></a></div>
 </section>
 
 <p class="tagline">Free indie web games, made with AI or without it. <a href="/about">Why we exist</a></p>
@@ -142,15 +148,17 @@ ${(games.some(g => g.featured) ? [CATEGORIES[0], ['featured', 'Featured', 'spark
 <div class="pt" role="group" aria-label="Play type"><span>Play Type:</span>
 <button type="button" data-pt="none" aria-pressed="false">${icon('pad')}No Crypto</button><button type="button" data-pt="optional" aria-pressed="false">${icon('swap')}Hybrid</button><button type="button" data-pt="required" aria-pressed="false">${icon('link')}Web3</button></div>
 <a class="all" href="#trending" id="seeAll">See All Trending${icon('chev', 'sm')}</a></div>
+<p class="count" id="count" role="status" aria-live="polite">${games.length === 1 ? '1 game' : `${games.length} games`}</p>
 <div class="grid" id="grid">${games.map(gameCard).join('')}</div>
 <p class="empty" id="empty" hidden>No games match that yet. <a href="/dev">Make one?</a></p>
 </section>
 
 <section class="w3a" id="web3" aria-label="Web3 Arcade: onchain-enabled indie games at Rookie Gamers">
 <div class="strip"><img src="/img/web3-strip.webp" alt="Web3 Arcade. Onchain-enabled indie games at Rookie Gamers." width="2160" height="169" loading="lazy">
-<div class="w3in"><div class="thumbs">${web3.length ? web3.slice(0, 8).map(g => `<a class="th3" href="/play/${esc(g.slug)}" style="--c:${hex(g.color)}">${coverSrc(g) ? `<img src="${esc(coverSrc(g))}" alt="" loading="lazy">` : `<i>${esc(g.title)}</i>`}<span>${esc(g.title)}</span></a>`).join('') : '<p class="soon">Onchain games are on their way. Wallets stay optional, and are for players 18+.</p>'}</div>
+<div class="w3in"><div class="thumbs">${web3.length ? web3.slice(0, 8).map(g => `<a class="th3" href="/play/${esc(g.slug)}" style="--c:${hex(g.color)}">${coverSrc(g) ? `<img src="${esc(sizedSrc(coverSrc(g), 320))}" alt="" loading="lazy" decoding="async">` : `<i>${esc(g.title)}</i>`}<span>${esc(g.title)}</span></a>`).join('') : '<p class="soon">Onchain games are on their way. Wallets stay optional, and are for players 18+.</p>'}</div>
 <a class="b lime" href="#trending" data-goto="web3">${icon('link')}<span>Explore Web3</span>${icon('chev', 'sm')}</a></div></div>
 </section>
+</main>
 
 <footer class="ft"><span>RookieGamers</span>${FOOTER_LINKS.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}<span>Accounts are for players 13 and up. Wallets are optional and for players 18 and up.</span></footer>
 </div>

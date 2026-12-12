@@ -2,7 +2,7 @@
 // (left rail, top bar, home.css colors) with public/hackathons.css for the layout. Data and voting
 // rules live in src/hackathons.js.
 
-import { coverSrc, publicPlayer } from './db.js';
+import { coverSrc, sizedSrc, publicPlayer } from './db.js';
 import { viewer, html } from './pages.js';
 import { rail, icon } from './home.js';
 import { canonical, GA4_HEAD } from './seo/site.js';
@@ -41,7 +41,7 @@ function length(h) {
 const STATE = { upcoming: ['Soon', 'soon'], voting: ['Open', 'open'], closed: ['Closed', 'closed'] };
 
 function art(g, cls = 'cv') {
-  const img = coverSrc(g);
+  const img = sizedSrc(coverSrc(g), 640);
   return `<span class="${cls}" style="--c:${hex(g.color)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="poster">${esc(g.title)}</span>`}</span>`;
 }
 
@@ -105,7 +105,7 @@ function shell({ me, title, desc, path, body, scripts = '', robots }) {
 ${rail(me, '/hackathons')}
 <div class="main">
 <header class="bar"><a class="b out" href="/hackathons">${icon('star')}<span>Hackathons</span></a>
-<div class="acts"><a class="b ai" href="/dev">${icon('upload')}<span>Submit a game</span></a>
+<div class="acts"><a class="b ai" href="/dev">${icon('upload')}<span>Publish a game</span></a>
 ${me ? `<a class="b me" href="/u/${esc(me.id)}#inventory"><span class="av${me.frame ? ` fr-${esc(me.frame)}` : ''}"><img src="${esc(me.avatar)}" alt=""></span><span>${esc(me.name)}</span></a>` : `<a class="b out" href="/signin?next=${encodeURIComponent(path)}">${icon('user')}<span>Sign In</span></a>`}</div></header>
 <main class="hk">${body}</main>
 <footer class="ft"><span>RookieGamers</span>${FOOTER_LINKS.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}</footer>
@@ -147,7 +147,7 @@ async function feed(DB, slugs, limit = 6) {
   ]);
   const items = votes.results.map(r => { const p = publicPlayer(r);
     return { at: r.vat, avatar: p.avatar, text: `<b>${esc(p.name)}</b>${r.track === 'judge' ? ' <span class="tg">Judge</span>' : ''} ${r.note ? 'left feedback on' : `gave ${r.stars}★ to`} <b>${esc(r.gtitle)}</b>`, quote: r.note || '' }; })
-    .concat(adds.results.map(r => ({ at: r.added_at, avatar: coverSrc(r) || '/brand/rg-mark-64.png', text: `<b>${esc(r.title)}</b> joined <b>${esc(r.htitle)}</b>` })));
+    .concat(adds.results.map(r => ({ at: r.added_at, avatar: sizedSrc(coverSrc(r), 320) || '/brand/rg-mark-64.png', text: `<b>${esc(r.title)}</b> joined <b>${esc(r.htitle)}</b>` })));
   return items.sort((a, b) => b.at - a.at).slice(0, limit);
 }
 
@@ -177,7 +177,7 @@ export async function hackathonsPage(DB, req) {
     DB.prepare('SELECT COUNT(DISTINCT p.game) AS n FROM plays p JOIN hackathon_entries e ON e.game = p.game WHERE p.player_id = ?').bind(me.id).first(),
     DB.prepare('SELECT COUNT(*) AS n FROM hackathon_votes WHERE player_id = ?').bind(me.id).first()]) : null;
   const chCard = h => { const p = phase(h, n), [sl, sc] = STATE[p], L = length(h), first = ents.find(e => e.hackathon === h.slug);
-    return `<article class="ch" data-votes="${h.votes}" data-new="${h.created_at}" data-close="${p === 'closed' ? 9e15 : h.vote_close || 8e15}"><a class="chart" href="/hackathon/${esc(h.slug)}" style="--c:${hex(first?.color)}">${first && coverSrc(first) ? `<img src="${esc(coverSrc(first))}" alt="" loading="lazy">` : `<span class="poster">${esc(h.title)}</span>`}</a>
+    return `<article class="ch" data-votes="${h.votes}" data-new="${h.created_at}" data-close="${p === 'closed' ? 9e15 : h.vote_close || 8e15}"><a class="chart" href="/hackathon/${esc(h.slug)}" style="--c:${hex(first?.color)}">${first && coverSrc(first) ? `<img src="${esc(sizedSrc(coverSrc(first), 640))}" alt="" loading="lazy">` : `<span class="poster">${esc(h.title)}</span>`}</a>
 <div class="chb"><h3>${esc(h.title)}</h3><p>${esc((h.blurb || '').split('\n')[0] || 'Make something weird.')}</p><div class="pills">${L ? `<span class="pill-g">${SVG.bolt}${esc(L.short)}</span>` : ''}<span class="pill-s ${sc}">${sl}</span>${h.prize ? `<span class="pill-p">${esc(h.prize)}</span>` : ''}</div>
 <div class="chf"><span class="st">${icon('cube')}${plural(h.entries, 'entry', 'entries')}</span><a class="b lime sm" href="/hackathon/${esc(h.slug)}"><span>View hackathon</span>${icon('chev', 'sm')}</a></div></div></article>`; };
   const sorted = [...hacks].sort((a, b) => b.votes - a.votes || (b.last || 0) - (a.last || 0));

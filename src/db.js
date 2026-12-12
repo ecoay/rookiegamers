@@ -116,6 +116,14 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS friends_b ON friends(b)`,
   // A game's own XP for a player (rg.level), with today's totals for the daily caps.
   `CREATE TABLE IF NOT EXISTS game_xp (game TEXT NOT NULL, player_id TEXT NOT NULL, xp INTEGER NOT NULL DEFAULT 0, day TEXT, day_xp INTEGER NOT NULL DEFAULT 0, day_rg INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (game, player_id))`,
+  // Hackathons (src/hackathons.js): entries are games; judges are players the admin picked; one vote
+  // per player per entry (1-5 stars), track 'judge' or 'audience'. Times are ms; null = no limit.
+  `CREATE TABLE IF NOT EXISTS hackathons (slug TEXT PRIMARY KEY, title TEXT NOT NULL, blurb TEXT NOT NULL DEFAULT '', prize TEXT NOT NULL DEFAULT '',
+    vote_open INTEGER, vote_close INTEGER, published INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS hackathon_entries (hackathon TEXT NOT NULL, game TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (hackathon, game))`,
+  `CREATE TABLE IF NOT EXISTS hackathon_judges (hackathon TEXT NOT NULL, player_id TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (hackathon, player_id))`,
+  `CREATE TABLE IF NOT EXISTS hackathon_votes (hackathon TEXT NOT NULL, game TEXT NOT NULL, player_id TEXT NOT NULL, track TEXT NOT NULL,
+    stars INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, PRIMARY KEY (hackathon, game, player_id))`,
   `CREATE TABLE IF NOT EXISTS submits (game TEXT NOT NULL, player_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (game, player_id))`,
 ];
 

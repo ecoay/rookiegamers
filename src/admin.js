@@ -2,6 +2,7 @@ import { sessionPlayer } from './auth.js';
 import { coverSrc } from './db.js';
 import { devGameView, reviewQueue, listStudios } from './dev.js';
 import { layout, html, esc, viewer } from './pages.js';
+import { adminHackathonsSection, HACK_ADMIN_JS } from './hackathons.js';
 
 // The admin page (/admin): the portal owner edits any game, uploads covers, publishes and
 // features games, works the first-game review queue and makes developer invites, all while signed
@@ -131,12 +132,13 @@ export async function adminPage(DB, env, req) {
   if (!isAdmin(env, me.id)) return html(layout({ title: 'Admin', me, robots: 'noindex', body: '<h1>Admin</h1><p class="lede">This page is for the RookieGamers team.</p>', analytics: false }), 403);
   const [queue, games, studios] = await Promise.all([reviewQueue(DB, env), DB.prepare('SELECT * FROM games ORDER BY live DESC, featured_at IS NULL, title').all().then(r => r.results), listStudios(DB, null, true)]);
   const body = `${ADMIN_CSS}
-<h1>Admin</h1><p class="lede">Edit any game, upload covers, publish and feature games, review first games and invite developers.</p>
+<h1>Admin</h1><p class="lede">Edit any game, upload covers, publish and feature games, run hackathons, review first games and invite developers.</p>
 <h2>Review queue</h2>${queue.length ? queue.map(q => `<div class="panel q" data-slug="${esc(q.slug)}"><b>${esc(q.title)}</b> <span class="muted">${esc(q.slug)} · ${esc(q.kind)} · by ${esc(q.developer)}${q.ownerEmail ? ` (${esc(q.ownerEmail)})` : ''} · sent ${ago(q.submittedAt)}</span>
 <p>${esc(q.blurb)}</p>${(q.warnings || []).map(w => `<p class="note">${esc(w)}</p>`).join('')}
 <p>${q.previewUrl ? `<a href="${esc(q.previewUrl)}" target="_blank" rel="noopener">Play build ${esc(q.version)}</a>` : q.url ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">Open ${esc(q.url)}</a>` : ''}</p>
 <div class="acts"><button class="btn" type="button" data-review="approved">Approve</button><input placeholder="Why it isn't approved (the developer sees this)" aria-label="Reason"><button class="btn ghost" type="button" data-review="rejected">Reject</button><span class="msg"></span></div></div>`).join('') : '<p class="muted">Nothing waiting. A new developer\'s first game shows up here when they publish it.</p>'}
 <h2>Games</h2>${games.map(g => gameForm(g, studios)).join('')}
+${await adminHackathonsSection(DB, games)}
 <h2>Game studios</h2>${studiosSection(studios, 'A studio has a name, icon, bio, outside game links and a team. Pick it on a game above and the game page shows the studio\'s icon and links to its studio page.', true)}
 <h2>Developer invites</h2><form class="form" id="invForm" style="flex-direction:row;max-width:620px"><input name="note" placeholder="Who it's for, like Chris" aria-label="Who it's for"><button class="btn" type="submit">Make invite</button></form><div id="invMsg" style="margin:10px 0"></div>`;
   const script = `<script>
@@ -154,6 +156,7 @@ document.querySelectorAll('.adm[data-slug]').forEach(d=>{const slug=d.dataset.sl
 });
 document.querySelectorAll('.q').forEach(q=>q.querySelectorAll('[data-review]').forEach(btn=>btn.onclick=async()=>{const msg=q.querySelector('.msg');say(msg,'Working...');try{await api('POST','/games/'+q.dataset.slug+'/review',{status:btn.dataset.review,note:q.querySelector('input').value});location.reload()}catch(err){say(msg,err.message,1)}}));
 ${STUDIO_JS}
+${HACK_ADMIN_JS}
 document.getElementById('invForm').onsubmit=async e=>{e.preventDefault();const m=document.getElementById('invMsg');try{const r=await api('POST','/invites',{note:new FormData(e.target).get('note')});const link=r.url+r.invite;m.innerHTML='<div class="note ok">Send this link (works once): <code></code></div>';m.querySelector('code').textContent=link}catch(err){m.innerHTML='<div class="note err"></div>';m.firstChild.textContent=err.message}};
 </script>`;
   return html(layout({ title: 'Admin', me, robots: 'noindex', body, scripts: '<script src="/crop.js"></script>' + script, analytics: false }));

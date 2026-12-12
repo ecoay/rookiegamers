@@ -32,7 +32,7 @@ const gemCount = n => `<span class="gems" title="Gems">${GEM}${Number(n || 0).to
 export function layout({ title, titleFull, desc, me, active, body, url, scripts = '', og = {}, canonicalPath, jsonld, robots, analytics = true }) {
   const t = titleFull || (title ? `${title} · RookieGamers` : 'RookieGamers · free web games, one account');
   const ogTitle = og.title || t, ogDesc = og.desc || desc || 'Play free web games from indie developers, with one account, one level and one Hall of Fame across every game.';
-  const nav = [['/', 'Games'], ['/hall-of-fame', 'Hall of Fame'], ['/shop', 'Diamond Shop'], ['/dev', 'Publish'], ['/docs', 'SDK']];
+  const nav = [['/', 'Games'], ['/hall-of-fame', 'Hall of Fame'], ['/hackathons', 'Hackathons'], ['/shop', 'Diamond Shop'], ['/dev', 'Publish'], ['/docs', 'SDK']];
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(t)}</title><meta name="description" content="${esc(desc || 'Play free web games from indie developers, with one account, one level and one Hall of Fame across every game.')}"><meta name="google-adsense-account" content="ca-pub-8081136929405133"><meta name="google-site-verification" content="OSHWSdXxLLrQTk12-QAup0nc3IHfnccGLamcxk2hDng"><meta name="impact-site-verification" value="c1bf013b-98e9-4301-81d1-32679b2d3b60">${analytics === false ? '' : GA4_HEAD}
 ${robots ? `<meta name="robots" content="${esc(robots)}">` : ''}

@@ -85,7 +85,7 @@ export function homePage({ me, games, site }) {
   const extra = allTags.filter(t => !known.has(t)).slice(0, 12);
   const rail = [
     ['/', 'Discover', 'compass', true], ['/?sort=new', 'New Games', 'flame'], ['/?cat=multiplayer', 'Multiplayer', 'users'],
-    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Creator Studio', 'wand'],
+    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/hackathons', 'Hackathons', 'star'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Creator Studio', 'wand'],
   ];
   const t = 'RookieGamers · Play something weird';
   const desc = 'Indie games. Instant play. Free web games from indie developers, with one account across every game.';

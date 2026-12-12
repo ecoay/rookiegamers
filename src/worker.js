@@ -6,7 +6,8 @@ import { jwks } from './tokens.js';
 import { apiV1, apiPortal, apiDev, json, CORS } from './api.js';
 import { mcp } from './mcp.js';
 import { oauthRoute } from './oauth.js';
-import { adminPage, adminSession } from './admin.js';
+import { adminPage, adminSession, isAdmin } from './admin.js';
+import { hackathonAdmin, hackathonVoteApi, hackathonsPage, hackathonPage, HACK_SLUG_RE } from './hackathons.js';
 import { page, notFoundPage, studioPage } from './pages.js';
 import { archiveMonth } from './play.js';
 import { siteURL, contentType, previewSig, studioByDomain } from './dev.js';
@@ -107,6 +108,7 @@ async function handle(req, env, ctx) {
   }
 
   try {
+    let m;
     if (path === '/api/featured-streams' && req.method === 'GET') return featuredStreamsRoute(env, DB, ctx);
     if (path.startsWith('/api/twitch-bot/')) return twitchBotRoute(req, env, DB, url);
     if (path.startsWith('/api/kick-bot/') || path.startsWith('/api/tiktok-bot/')) return streamBotRoute(req, env, DB, url);
@@ -132,12 +134,13 @@ async function handle(req, env, ctx) {
       // The ADMIN_TOKEN (scripts, curl) or a signed-in admin on the /admin page.
       const ok = (env.ADMIN_TOKEN && timingSafeEqual(tok, env.ADMIN_TOKEN)) || (!tok && await adminSession(DB, env, req));
       if (!ok) return json({ error: 'Admin only.' }, 401);
+      if (path === '/api/admin/hackathons' || path.startsWith('/api/admin/hackathons/')) return await hackathonAdmin(req, DB, url);
       return await apiDev(req, env, DB, url, { admin: true });
     }
+    if ((m = path.match(/^\/api\/hackathons\/([a-z0-9-]{1,32})\/vote$/))) return await hackathonVoteApi(req, DB, m[1]);
     if (path.startsWith('/api/')) return await apiPortal(req, env, DB, url);
     if (path === '/auth/email') return await emailVerify(DB, req);
     if (path === '/admin') return await adminPage(DB, env, req);
-    let m;
     // Uploaded cover art and studio logos (src/dev.js). Names are unique per upload, so they cache forever.
     if ((m = path.match(/^\/(covers|logos)\/([a-z0-9-]{1,32})\/([a-z0-9]{12}\.(?:png|jpg|webp|gif|avif))$/))) {
       m = [m[0], m[2], m[3], m[1]];
@@ -162,6 +165,8 @@ async function handle(req, env, ctx) {
       return out;
     }
 
+    if (path === '/hackathons') return await hackathonsPage(DB, req);
+    if ((m = path.match(/^\/hackathon\/([a-z0-9-]{1,32})\/?$/)) && HACK_SLUG_RE.test(m[1])) { const r = await hackathonPage(DB, req, m[1], pid => isAdmin(env, pid)); if (r) return r; }
     const mp = await moneyPage(path, url, env, DB, req);
     if (mp) return mp;
     const res = await page(path, url, env, DB, req);

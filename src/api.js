@@ -1,4 +1,4 @@
-import { now, getGame, getPlayer, publicPlayer, gameView, monthKey, sha256, cleanText } from './db.js';
+import { now, getGame, playableGame, getPlayer, publicPlayer, gameView, monthKey, sha256, cleanText } from './db.js';
 import { sessionPlayer, signOut, emailStart, providers } from './auth.js';
 import { signToken, verifyToken, TOKEN_TTL } from './tokens.js';
 import { gameEvent, submitScore, topScores, rankOf, fame, playNext, frontPage, sealIfDue } from './play.js';
@@ -106,8 +106,8 @@ export async function apiV1(req, env, DB, url) {
     }
   }
   if (path.startsWith('/games/') && method === 'GET') {
-    const g = await getGame(DB, path.slice(7));
-    return g && g.live ? cjson({ game: gameView(g) }) : cjson({ error: 'Unknown game.' }, 404);
+    const g = await playableGame(DB, path.slice(7));
+    return g ? cjson({ game: gameView(g) }) : cjson({ error: 'Unknown game.' }, 404);
   }
   if (path === '/games' && method === 'GET') return cjson({ games: await frontPage(DB) });
 
@@ -174,8 +174,8 @@ export async function apiV1(req, env, DB, url) {
   // A share link. With a player token it credits the player; without one it's the plain game link.
   if (path === '/shares' && method === 'POST') {
     const b = await readJSON(req);
-    const g = await getGame(DB, String(b.game || ''));
-    if (!g || !g.live) return cjson({ error: 'Unknown game.' }, 404);
+    const g = await playableGame(DB, String(b.game || ''));
+    if (!g) return cjson({ error: 'Unknown game.' }, 404);
     const pid = await bearerPlayer(DB, env, req, g.slug);
     const r = await createShare(DB, dev.siteURL(env), g, pid, b);
     return cjson(r, r.status || 200);
@@ -245,8 +245,8 @@ export async function apiPortal(req, env, DB, url) {
   // The portal's own share button and the share sheet for framed games.
   if (path === '/api/share' && method === 'POST') {
     const b = await readJSON(req);
-    const g = await getGame(DB, String(b.game || ''));
-    if (!g || !g.live) return json({ error: 'Unknown game.' }, 404);
+    const g = await playableGame(DB, String(b.game || ''));
+    if (!g) return json({ error: 'Unknown game.' }, 404);
     const r = await createShare(DB, dev.siteURL(env), g, pid, b);
     return json(r, r.status || 200);
   }

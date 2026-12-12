@@ -159,8 +159,8 @@ ${isNew ? '<label>Link name (rookiegamers.com/hackathon/...)<input name="slug" r
 <label>Prize (optional)<input name="prize" maxlength="200" value="${esc(h.prize || '')}"></label>
 <div class="acts"><label>Voting opens<input type="datetime-local" name="voteOpen" data-ms="${h.vote_open || ''}"></label><label>Voting closes<input type="datetime-local" name="voteClose" data-ms="${h.vote_close || ''}"></label></div>
 <label class="chk"><input type="checkbox" name="published"${h.published ? ' checked' : ''}> Published (shows on /hackathons)</label>
-${isNew ? '' : `<fieldset class="box"><legend>Entries</legend><p class="muted">Tick the games in this hackathon. Players can only open games that are live.</p>
-<div class="hk-games">${games.map(g => `<label class="chk"><input type="checkbox" value="${esc(g.slug)}"${chosen.has(g.slug) ? ' checked' : ''}> ${esc(g.title)}${g.live ? '' : ' <span class="muted">(not live)</span>'}</label>`).join('')}</div></fieldset>`}
+${isNew ? '' : `<fieldset class="box"><legend>Entries</legend><p class="muted">Tick the games in this hackathon. Unpublished games can be played from the hackathon too, and stay off the rest of the site until you publish them.</p>
+<div class="hk-games">${games.map(g => `<label class="chk"><input type="checkbox" value="${esc(g.slug)}"${chosen.has(g.slug) ? ' checked' : ''}> ${esc(g.title)}${g.live ? '' : ' <span class="muted">(not published)</span>'}</label>`).join('')}</div></fieldset>`}
 <div class="acts"><button class="btn" type="submit">${isNew ? 'Make hackathon' : 'Save'}</button>${isNew ? '' : `<a class="btn ghost" href="/hackathon/${esc(h.slug)}" target="_blank">View</a><button class="btn ghost" type="button" data-del>Delete</button>`}<span class="msg"></span></div>
 </form>
 ${isNew ? '' : `<div class="team gf"><h3>Judges (test players)</h3><p class="muted">Their votes go on the judges' board. Everyone else who votes is the audience. Changes here save right away.</p>

@@ -101,3 +101,27 @@ test('hackathons: worker routes, admin-only API, voting needs a session', async 
   const page = await (await go('/hackathon/jam', { headers: { cookie: 'rg_sid=' + sid } })).text();
   assert.match(page, /You voted 5 of 5/);
 });
+
+test('hackathons: unpublished entries play from /play but stay off the catalog', async () => {
+  const { DB, t } = await setup();
+  const SITE = 'https://rg.test', files = { 'draft/v1/index.html': '<h1>draft</h1>' };
+  const env = { DB, SITE_URL: SITE, ASSETS: { fetch: async () => new Response('', { status: 404 }) },
+    GAMES: { get: async k => files[k] ? { body: files[k], httpMetadata: { contentType: 'text/html' }, httpEtag: 'x' } : null } };
+  const go = path => worker.fetch(new Request(SITE + path), env, { waitUntil() {} });
+  await DB.prepare("INSERT INTO games (slug, title, kind, developer, live, released_at, created_at) VALUES ('draft', 'Draft Game', 'hosted', 'dev', 0, ?, ?)").bind(t, t).run();
+  await DB.prepare("INSERT INTO builds (game, version, created_at) VALUES ('draft', 'v1', ?)").bind(t).run();
+  assert.equal((await go('/play/draft')).status, 404, 'not published, not entered');
+  assert.equal((await go('/hosted/draft/')).status, 404);
+  await admin(DB, 'POST', '', { slug: 'jam', title: 'Jam', published: true });
+  await admin(DB, 'POST', '/jam/entries', { games: ['draft'] });
+  const r = await go('/play/draft');
+  assert.equal(r.status, 200);
+  const page = await r.text();
+  assert.match(page, /Hackathon entry/);
+  assert.match(page, /noindex/);
+  assert.equal(await (await go('/hosted/draft/')).text(), '<h1>draft</h1>');
+  assert.doesNotMatch(await (await go('/sitemap.xml')).text(), /draft/);
+  // Unpublishing the hackathon hides the entry again.
+  await admin(DB, 'POST', '', { slug: 'jam', title: 'Jam', published: false });
+  assert.equal((await go('/play/draft')).status, 404);
+});

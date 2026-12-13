@@ -7,7 +7,7 @@ import { viewer, html } from './pages.js';
 import { rail, icon } from './home.js';
 import { canonical, GA4_HEAD } from './seo/site.js';
 import { FOOTER_LINKS } from './seo/copy.js';
-import { getHackathon, phase, submissionsOpen, judges, tally, NOTE_MAX } from './hackathons.js';
+import { getHackathon, phase, submissionsOpen, judges, tally, NOTE_MAX, voteBox, VOTE_JS, VOTE_CSS, TEST_GEMS } from './hackathons.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hex = c => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#8f6bff');
@@ -85,17 +85,17 @@ function playCard(e, h, { vote = false, me = null, showHack = false } = {}) {
   const stars = [1, 2, 3, 4, 5].map(n => `<button type="button" data-s="${n}" aria-label="${n} star${n > 1 ? 's' : ''}"${e.mine && e.mine.stars >= n ? ' class="on"' : ''}${open ? '' : ' disabled'}>★</button>`).join('');
   const hint = !open ? (p === 'upcoming' ? 'Voting opens soon. Play it now.' : e.mine ? `You voted ${e.mine.stars} of 5.` : 'Voting has closed.')
     : !me ? `<a href="/signin?next=${encodeURIComponent('/hackathon/' + h.slug + '#e-' + e.slug)}">Sign in</a> to vote.`
-    : !e.played ? 'Play it first, then vote.' : e.mine ? `You voted ${e.mine.stars} of 5. Change it any time before voting closes.` : 'Tap the stars to vote.';
+    : e.mine ? `You voted ${e.mine.stars} of 5. Change it any time before voting closes.` : 'Tap the stars to vote.';
   const notes = vote ? e.notes.slice(0, 3) : e.notes.slice(0, 1);
   return `<article class="pc" id="e-${esc(e.slug)}" data-game="${esc(e.slug)}" data-hk="${esc(h.slug)}">
-<a class="pcov" href="/play/${esc(e.slug)}" target="_blank" rel="noopener" aria-label="Play ${esc(e.title)}">${art(e)}<span class="pl">${icon('play')}</span></a>
+<a class="pcov" href="/play/${esc(e.slug)}" aria-label="Play ${esc(e.title)}">${art(e)}<span class="pl">${icon('play')}</span></a>
 <div class="pci"><h3>${esc(e.title)}</h3><div class="by">by ${esc(e.developer)} <i>|</i> <span data-ago="${e.added_at}">${ago(e.added_at)}</span>${showHack ? ` <i>|</i> <a href="/hackathon/${esc(h.slug)}">${esc(h.title)}</a>` : ''}</div>
 <p>${esc(e.blurb || 'A hackathon entry.')}</p>${e.tagList.length ? `<div class="tags">${e.tagList.slice(0, 3).map(t => `<span>${esc(String(t).replace(/\b\w/g, m => m.toUpperCase()))}</span>`).join('')}</div>` : ''}</div>
-<div class="pca">${e.live || h.keep_open || p !== 'closed' ? `<a class="b lime sm" href="/play/${esc(e.slug)}" target="_blank" rel="noopener">${icon('play')}<span>Play build</span></a>` : '<span class="b out sm" title="Voting is over and this entry isn\'t published">Closed</span>'}
+<div class="pca">${e.live || h.keep_open || p !== 'closed' ? `<a class="b lime sm" href="/play/${esc(e.slug)}">${icon('play')}<span>Play build</span></a>` : '<span class="b out sm" title="Voting is over and this entry isn\'t published">Closed</span>'}
 ${vote ? '' : `<a class="b out sm" href="/hackathon/${esc(h.slug)}#e-${esc(e.slug)}">${icon('star')}<span>Vote</span>${e.avg ? `<b>${e.avg.toFixed(1)}★</b>` : ''}</a>`}
 ${vote && p !== 'closed' ? `<button class="b ${me && e.owner_id === me.id ? 'lime' : 'out'} sm" type="button" data-share="${esc(e.slug)}" data-title="${esc(e.title)}" data-hkt="${esc(h.title)}" data-votes="${e.votes}" data-mine="${me && e.owner_id === me.id ? 1 : ''}">${icon('mega')}<span>${me && e.owner_id === me.id ? 'Get votes: share' : 'Share'}</span></button>` : ''}
 <span class="st">${icon('pad')}${plural(e.plays, 'play')}</span><span class="st">${SVG.chat}${plural(e.comments, 'comment')}</span>${vote ? `<span class="st">${icon('star')}${e.avg ? `${e.avg.toFixed(1)}★ · ` : ''}${plural(e.votes, 'vote')}</span>` : ''}</div>
-${vote ? `<div class="pcv"><div class="stars" role="group" aria-label="Your vote for ${esc(e.title)}">${stars}</div>${open && me && e.played ? `<textarea rows="2" maxlength="${NOTE_MAX}" placeholder="A comment for the developer (optional): what worked, what broke" aria-label="Comment">${esc(e.mine?.note || '')}</textarea>` : ''}<span class="hint">${hint}</span></div>` : ''}
+${vote ? voteBox(e, h, me, { open, hint }) : ''}
 ${notes.length ? `<div class="pcc">${notes.map(comment).join('')}</div>` : ''}</article>`;
 }
 
@@ -270,7 +270,7 @@ ${collage(ents.filter(e => coverSrc(e)).concat(ents.filter(e => !coverSrc(e))))}
 <div class="stats"><span>${icon('cube')}<b>${ents.length}</b><small>${ents.length === 1 ? 'entry' : 'entries'}</small></span><span>${icon('star')}<b>${compact(votesN)}</b><small>votes</small></span><span>${icon('users')}<b>${compact(testersN)}</b><small>testers</small></span></div></section>
 ${amJudge ? '<div class="judge">You\'re a judge. Your votes count on the judges\' board.</div>' : ''}
 ${p === 'closed' ? `<section class="sec"><div class="sh2"><h2>Results</h2></div><div class="pods">${podium('judge', 'Judges\' pick')}${podium('audience', 'Audience pick')}</div></section>` : ''}
-<section class="sec" id="entries"><div class="sh2"><h2>${p === 'closed' ? 'The entries' : 'Play, then vote'}</h2><p class="mut">Judges and the audience vote on separate boards, 1 to 5 stars. ${p === 'closed' ? '' : 'Results go up when voting closes.'}</p></div>
+<section class="sec" id="entries"><div class="sh2"><h2>${p === 'closed' ? 'The entries' : 'Play, then vote'}</h2><p class="mut">${p === 'closed' ? 'Judges and the audience voted on separate boards, 1 to 5 stars.' : `Play an entry, then give it 1 to 5 stars. You earn ${TEST_GEMS.vote} gems for each game you test and ${TEST_GEMS.note} more for a helpful comment (up to ${TEST_GEMS.day} a day). Results go up when voting closes.`}</p></div>
 ${ents.length ? `<div class="pcs">${ents.map(e => playCard(e, h, { vote: true, me })).join('')}</div>` : '<p class="empty2">No entries yet.</p>'}</section>
 </div>
 <aside class="hkside">${clock(h, n)}
@@ -278,10 +278,7 @@ ${ents.length ? `<div class="pcs">${ents.map(e => playCard(e, h, { vote: true, m
 ${p === 'voting' ? testers(needy, h) : ''}
 ${jury.length ? `<section class="side jury"><h2>${icon('shield')}Judges</h2><div>${jury.map(j => `<a href="/u/${esc(j.id)}"><span class="av"><img src="${esc(j.avatar)}" alt=""></span><span>${esc(j.name)}<small>Lv ${j.level}</small></span></a>`).join('')}</div></section>` : ''}
 </aside></div>`;
-  const voteJS = p === 'voting' && me ? `<script>document.querySelectorAll('.pc').forEach(e=>{const g=e.dataset.game,msg=e.querySelector('.hint'),note=e.querySelector('textarea'),bs=[...e.querySelectorAll('.stars button')];let cur=bs.filter(b=>b.classList.contains('on')).length;
- const send=async n=>{msg.textContent='Saving...';try{const r=await fetch('/api/hackathons/'+e.dataset.hk+'/vote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:g,stars:n,note:note?note.value:''})});const j=await r.json().catch(()=>({}));
-  if(!r.ok){msg.textContent=j.error||'Could not save.';return}cur=n;bs.forEach(b=>b.classList.toggle('on',+b.dataset.s<=n));msg.textContent='You voted '+n+' of 5. Change it any time before voting closes.'}catch(err){msg.textContent='Could not save. Try again.'}};
- bs.forEach(b=>b.onclick=()=>send(+b.dataset.s));if(note)note.onchange=()=>{if(cur)send(cur);else msg.textContent='Pick your stars to send the comment.'}});</script>` : '';
+  const voteJS = p === 'voting' && me ? VOTE_JS : '';
   const enterForm = canEnter.length ? `<dialog class="dlg hkdlg" id="enterDlg"><form id="enterForm" data-hk="${esc(slug)}"><h3>Enter your game</h3><p>Pick one of your games. It shows up here once the RookieGamers team approves it, and it can be played from the hackathon even before it's published.</p>
 ${field('Your game', `<select name="game" required>${canEnter.map(g => `<option value="${esc(g.slug)}">${esc(g.title)}</option>`).join('')}</select>`)}
 <div class="row"><button class="b lime" type="submit">Send entry</button><button class="b out" type="button" data-close>Cancel</button></div><p class="fmsg" role="status"></p></form></dialog>` : '';
@@ -293,5 +290,5 @@ ${field('Your game', `<select name="game" required>${canEnter.map(g => `<option 
   const meta = E ? { title: `Vote for ${E.title} in ${h.title}`, desc: `${plural(E.votes, 'vote')} so far. I need your vote: every vote counts! Play ${E.title} on RookieGamers and rate it before voting closes.`, path: `/hackathon/${slug}/e/${E.slug}`, image: img }
     : { title: `${h.title} · RookieGamers hackathon`, desc: (h.blurb || '').slice(0, 160) || `Play the ${h.title} entries on RookieGamers and vote.`, path: '/hackathon/' + slug };
   const goTo = E ? `<script>addEventListener('load',()=>{const c=document.getElementById(${JSON.stringify('e-' + E.slug)});if(c){c.classList.add('hl');c.scrollIntoView({block:'center'})}})</script>` : '';
-  return html(shell({ me, ...meta, body: body + enterForm, scripts: voteJS + FORMS_JS + SHARE_JS + goTo, robots: h.published ? undefined : 'noindex' }));
+  return html(shell({ me, ...meta, body: body + enterForm, scripts: VOTE_CSS + voteJS + FORMS_JS + SHARE_JS + goTo, robots: h.published ? undefined : 'noindex' }));
 }

@@ -6,7 +6,7 @@ import { isDeveloper, myGames, listKeys, siteURL, getStudio, studioView, listStu
 import { mintFor } from './api.js';
 import { devMoneySection } from './money-api.js';
 import { devHomePage } from './dev-page.js';
-import { openHackathons } from './hackathons.js';
+import { openHackathons, playHackPanel } from './hackathons.js';
 import SDK_DOCS from '../docs/SDK.md';
 import { homePage } from './home.js';
 import { ADMIN_CSS, helpersJS, STUDIO_JS, studiosSection } from './admin.js';
@@ -155,9 +155,10 @@ async function play(DB, req, env, url, slug) {
   const studio = studioRow && !studioRow.hidden_at ? studioView(studioRow) : null;
   const more = others.filter(o => o.slug !== g.slug).slice(0, 4);
   const v = gameView(g);
+  const hackPanel = await playHackPanel(DB, g, me);
   const body = `<div class="play"><div><div class="stage">${gameLoading(g, f)}${gameIframe(g, f)}</div>
 <div class="stagebar"><div><h1>${esc(g.title)}</h1><span class="muted">by ${esc(g.developer)}</span>${studio ? ` <a class="studio-by" href="/studio/${esc(studio.slug)}">${studioLogo(studio)}<span>${esc(studio.name)}</span></a>` : ''}</div><div class="acts"><button class="btn ghost small" id="soundBtn" type="button" aria-pressed="false" title="Mute or unmute the game">Sound on</button><button class="btn small" id="shareBtn" type="button">Share</button><button class="btn ghost small" id="fs" type="button">Full screen</button><a class="btn ghost small" id="popBtn" href="/play/${esc(g.slug)}/popout" target="_blank" rel="noopener" title="Play in its own tab, filling the window">Pop out</a></div></div>
-${g.hackathonOnly ? '<p class="note">Hackathon entry: playable for testing and votes, not published on RookieGamers yet.</p>' : ''}<p class="muted">${esc(g.blurb)}</p>${g.social_accounts ? `<p class="muted small">${SOCIAL_NOTE}</p>` : ''}</div>
+${hackPanel}<p class="muted">${esc(g.blurb)}</p>${g.social_accounts ? `<p class="muted small">${SOCIAL_NOTE}</p>` : ''}</div>
 <aside class="side"><div class="panel"><h3><span>${esc(g.score_label)}</span><span class="tabs"><button type="button" data-b="m" aria-pressed="true">${esc(monthLabel(monthKey()))}</button><button type="button" data-b="a" aria-pressed="false">All time</button></span></h3>
 <div id="bm">${boardList(monthly, g.score_label)}</div><div id="ba" hidden>${boardList(alltime, g.score_label)}</div></div>
 <div class="panel"><h3>Hall of Fame</h3>${hall.length ? `<ol class="board">${hall.map(h => `<li class="top${h.rank}"><span class="n">${h.rank}</span><span class="who"><a href="/u/${esc(h.player.id)}">${esc(h.player.name)}</a><small>${esc(h.monthLabel)}</small></span><span class="s">${h.score.toLocaleString('en-US')}</span></li>`).join('')}</ol>` : '<p class="muted">At the end of each month the top 3 are kept here forever and earn a title shown across RookieGamers.</p>'}</div>
@@ -283,7 +284,7 @@ ${Object.keys(months).length ? Object.entries(months).map(([m, games]) => `<sect
 }
 
 const NET_NAMES = { scenespot: 'SceneSpot', google: 'Google', discord: 'Discord', x: 'X', twitch: 'Twitch', github: 'GitHub' };
-const REASONS = { link: r => `Linked ${NET_NAMES[r.ref] || r.ref}`, referral: () => 'A friend you invited played', welcome: () => 'Joined through a friend' };
+const REASONS = { link: r => `Linked ${NET_NAMES[r.ref] || r.ref}`, referral: () => 'A friend you invited played', welcome: () => 'Joined through a friend', hack_vote: r => `Playtested ${r.ref.split('/')[1] || 'a hackathon game'}`, hack_note: r => `Feedback on ${r.ref.split('/')[1] || 'a hackathon game'}` };
 
 // Streamers: add the Rookie Gamers Bot to their Twitch channel. Linking Twitch comes first
 // (the bot checks the channel is yours), so that link chains straight into the bot authorization.

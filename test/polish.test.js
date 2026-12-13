@@ -3,7 +3,8 @@ import { register } from 'node:module';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './d1.js';
-import { migrate, coverImg, sizedSrc } from '../src/db.js';
+import { migrate, coverImg, sizedSrc, createPlayer } from '../src/db.js';
+import { newSession } from '../src/auth.js';
 register('./md-loader.mjs', import.meta.url);
 const { default: worker } = await import('../src/worker.js');
 
@@ -101,4 +102,47 @@ test('Publish page leads with free publishing, the 70/90 terms and three steps',
   assert.ok(t.indexOf('70%') < t.indexOf('Publish from your AI'), 'terms come before the AI setup');
   assert.doesNotMatch(t, /as a guest/i);
   assert.match(t, /<a class="skip" href="#main">/);
+});
+
+test('Jump back in shows a signed-in player\'s recent live games with Continue', async () => {
+  const env = await setup();
+  const { DB } = env;
+  await DB.prepare(`INSERT INTO games (slug, title, kind, developer, live, released_at, created_at) VALUES ('aa', 'Alpha', 'linked', 'me', 1, 0, 0), ('bb', 'Beta', 'linked', 'me', 1, 0, 0), ('cc', 'Gone', 'linked', 'me', 0, 0, 0)`).run();
+  const pid = await createPlayer(DB, { name: 'sam' });
+  const t = Date.now();
+  await DB.prepare('INSERT INTO plays (id, game, player_id, started_at, last_at, ms) VALUES (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?)')
+    .bind('p1', 'aa', pid, t - 9e5, t - 9e5, 4200000, 'p2', 'bb', pid, t - 1e3, t - 1e3, 120000, 'p3', 'cc', pid, t, t, 1000).run();
+  const sid = String(await newSession(DB, new Request(SITE), pid)).match(/rg_sid=([^;]+)/)[1];
+  const t1 = await (await worker.fetch(new Request(SITE + '/', { headers: { cookie: 'rg_sid=' + sid } }), env, {})).text();
+  const shelf = t1.match(/<section class="jump"[\s\S]*?<\/section>/)[0];
+  assert.ok(shelf.indexOf('Beta') < shelf.indexOf('Alpha'), 'newest first');
+  assert.match(shelf, /1h 10m played/);
+  assert.match(shelf, /Continue/);
+  assert.doesNotMatch(shelf, /Gone/);
+  assert.doesNotMatch(await (await get(env, '/')).text(), /class="jump"/);
+});
+
+test('/studios lists studios with games first, bios or a kind line, and a studio invite', async () => {
+  const env = await setup();
+  const { DB } = env;
+  await DB.prepare(`INSERT INTO studios (slug, name, bio, created_at) VALUES ('acme', 'Acme', 'We make weird games.', 1), ('quiet', 'Quiet Co', '', 2)`).run();
+  await DB.prepare(`INSERT INTO games (slug, title, kind, developer, live, studio, released_at, created_at) VALUES ('aa', 'Alpha', 'linked', 'me', 1, 'acme', 0, 0)`).run();
+  const r = await get(env, '/studios');
+  assert.equal(r.status, 200);
+  const t = await r.text();
+  assert.ok(t.indexOf('Acme') < t.indexOf('Quiet Co'));
+  assert.match(t, /1 game/);
+  assert.match(t, /We make weird games\./);
+  assert.match(t, /Quiet Co hasn&#39;t written a bio yet/);
+  assert.match(t, /Give your studio a page/);
+  assert.match(t, /data-sort="name"/);
+  assert.equal((await get(env, '/studio')).status, 200);
+});
+
+test('404 offers search and a way forward', async () => {
+  const r = await get(await setup(), '/nope-nothing-here');
+  assert.equal(r.status, 404);
+  const t = await r.text();
+  assert.match(t, /<form class="lostq" action="\/" method="get"/);
+  assert.match(t, /href="\/studios"/);
 });

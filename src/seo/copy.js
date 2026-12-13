@@ -22,6 +22,7 @@ export const FOOTER_LINKS = [
   ['/dev', 'Publish'],
   ['/docs', 'SDK docs'],
   ['/hall-of-fame', 'Hall of Fame'],
+  ['/studios', 'Studios'],
   ['/privacy', 'Privacy'],
   ['/terms', 'Terms'],
 ];

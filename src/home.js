@@ -86,7 +86,7 @@ function gameCard(g) {
 <a class="hit" href="/play/${esc(g.slug)}" aria-label="Play ${esc(g.title)}"></a>${cover(g)}${g.featured ? `<span class="feat">${icon('star')}Featured</span>` : ''}<span class="badge">${icon(ic)}${label}</span>
 <div class="gb"><h3>${esc(g.title)}</h3>${g.studioInfo ? `<a class="by" href="/studio/${esc(g.studioInfo.slug)}">${g.studioInfo.logo ? `<img src="${esc(sizedSrc(g.studioInfo.logo, 64))}" width="18" height="18" alt="" loading="lazy">` : ''}<span>${esc(g.studioInfo.name)}</span></a>` : ''}<p>${esc(g.blurb || 'A RookieGamers original.')}</p>
 ${tags.length ? `<div class="tags">${tags.map(t => `<span>${esc(t.replace(/\b\w/g, m => m.toUpperCase()))}</span>`).join('')}</div>` : '<div class="tags"></div>'}
-<div class="foot">${plays ? `<span class="stat" title="Plays in the last 30 days">${icon('play')}${compact(plays)} plays</span>` : g.isNew ? '<span class="stat new">New</span>' : '<span></span>'}<a class="pn" href="/play/${esc(g.slug)}">${icon('play')}Play Now</a></div></div></article>`;
+<div class="foot">${plays ? `<span class="stat" title="Plays in the last 30 days">${icon('play')}${compact(plays)} play${plays === 1 ? "" : "s"}</span>` : g.isNew ? '<span class="stat new">New</span>' : '<span></span>'}<a class="pn" href="/play/${esc(g.slug)}">${icon('play')}Play Now</a></div></div></article>`;
 }
 
 // The left rail, shared with the developer page (src/dev-page.js). active is the href that's lit.
@@ -101,7 +101,13 @@ ${items.map(([h, l, ic]) => `<a href="${esc(h)}"${h === active ? ' class="on" ar
 </aside>`;
 }
 
-export function homePage({ me, games, site }) {
+// "Jump back in": the signed-in player's recent games (src/pages.js home()), each with a Continue link.
+const played = ms => { const m = Math.round((ms || 0) / 60000); return m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''} played` : m ? `${m} min played` : 'Just started'; };
+function jumpCard(g) {
+  return `<a class="jc" href="/play/${esc(g.slug)}">${cover(g)}<span class="jt"><b>${esc(g.title)}</b><small>${played(g.myMs)}</small></span><span class="pn">${icon('play')}Continue</span></a>`;
+}
+
+export function homePage({ me, games, site, recent = [] }) {
   const web3 = games.filter(g => g.wallet === 'required' || g.wallet === 'optional');
   const allTags = [...new Set(games.flatMap(g => g.tags || []).map(t => t.toLowerCase()))];
   const known = new Set(CATEGORIES.flatMap(([k]) => ALIASES[k] || [k]));
@@ -136,6 +142,8 @@ ${me ? `<a class="b me" href="/u/${esc(me.id)}#inventory"><span class="av${me.fr
 </section>
 
 <p class="tagline">Free indie web games, made with AI or without it. <a href="/about">Why we exist</a></p>
+
+${recent.length ? `<section class="jump" aria-labelledby="jumpH"><div class="th"><h2 id="jumpH">Jump back in</h2><p>Pick up where you left off.</p></div><div class="grid jgrid">${recent.map(jumpCard).join('')}</div></section>` : ''}
 
 <nav class="chips" aria-label="Categories">
 ${(games.some(g => g.featured) ? [CATEGORIES[0], ['featured', 'Featured', 'sparkles'], ...CATEGORIES.slice(1)] : CATEGORIES).map(([k, l, ic], i) => `<button type="button" data-cat="${k}"${i === 0 ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"'}>${ic ? icon(ic) : ''}${l}</button>`).join('')}

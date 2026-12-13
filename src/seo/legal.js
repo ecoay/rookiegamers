@@ -2,7 +2,7 @@
 // and the other sign-in networks require public URLs for these before an app can go live. They
 // describe what the portal's code actually does; keep them in step when that changes.
 
-export const LEGAL_UPDATED = 'November 14, 2026';
+export const LEGAL_UPDATED = 'December 13, 2026';
 export const OPERATOR = 'Tenacié LLC';
 export const CONTACT = 'support@rookiegamers.com';
 
@@ -98,6 +98,15 @@ The RookieGamers coin is optional and only gives a discount in stores that accep
 
 ## Developers
 If you publish a game, you confirm that you own it or have the rights to publish it, and that it follows these terms and the [SDK rules](/docs): the RookieGamers account is the game's only sign-in, and the game doesn't include outside ad code or malware. You keep ownership of your game. You give us permission to host it, show it, make clips and previews of it, and promote it on RookieGamers. Ads, store sales and payouts follow the ad and store terms you accept on the [Publish](/dev) page. We may review, hide or remove any game.
+
+## Studio pages
+A studio page is for showing your games on RookieGamers, so your players can find everything you make here without you needing a separate site. Its rules:
+
+- **A game here first.** A studio can show its website and link games outside RookieGamers only once it has at least one game live on RookieGamers.
+- **Where outside links can go.** Only to an official store page for your own game (Steam, Epic Games Store, Xbox, Microsoft Store, PlayStation Store, Nintendo eShop, App Store or Google Play) or to your own studio website after we approve it.
+- **No competing sites.** A studio page, website or link can't point to another game portal or to a copy of RookieGamers, or be used to send RookieGamers players to one.
+
+We may remove links, refuse a website, or take a studio page down at any time if these rules are broken.
 
 ## Content
 Games are made by their developers, not by us. Report anything illegal or harmful to ${CONTACT}.

@@ -202,7 +202,7 @@ export async function putCover(DB, env, pid, slug, body, type, size, admin = fal
 export const STUDIO_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 export const getStudio = (DB, slug) => DB.prepare('SELECT * FROM studios WHERE slug = ?').bind(String(slug || '')).first();
 export const studioView = s => s && { slug: s.slug, name: s.name, logo: s.logo || null, url: s.url || null, bio: s.bio || '', owner: s.owner_id || null,
-  links: safeJSON(s.links, []), domain: s.domain || null };
+  links: safeJSON(s.links, []), domain: s.domain || null, siteOk: s.site_ok === 1, hidden: !!s.hidden_at };
 export const MAX_STUDIO_LINKS = 12, MAX_TEAM = 50;
 const HTTPS_RE = /^https:\/\/[^\s"'<>]{1,300}$/;
 const DOMAIN_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -221,8 +221,23 @@ export function cleanDomain(d) {
   return h;
 }
 
+// Outside game links (studio terms on /terms): a studio links its games off RookieGamers only once it
+// has a live game here, and only to an official store or to the studio's own website after an admin
+// approved that site. Never to another game portal: RookieGamers isn't a funnel to a clone.
+export const STORE_HOSTS = ['steampowered.com', 'epicgames.com', 'xbox.com', 'apps.microsoft.com', 'playstation.com', 'nintendo.com', 'apps.apple.com', 'play.google.com'];
+export const STORE_NAMES = 'Steam, Epic Games Store, Xbox, Microsoft Store, PlayStation Store, Nintendo eShop, App Store or Google Play';
+const bareHost = u => { try { const x = new URL(u); return x.protocol === 'https:' ? x.hostname.toLowerCase().replace(/^www\./, '') : ''; } catch { return ''; } };
+const underHost = (h, root) => h === root || h.endsWith('.' + root);
+// The studio's own sites its links may point at: its domain (admin-set) and its website once approved.
+export const ownHosts = s => [s.domain, s.siteOk && s.url ? bareHost(s.url) : ''].filter(Boolean);
+export function linkAllowed(url, own = []) {
+  const h = bareHost(url);
+  return !!h && (STORE_HOSTS.some(r => underHost(h, r)) || own.some(r => underHost(h, r)));
+}
+export const liveGameCount = async (DB, slug) => (await DB.prepare('SELECT COUNT(*) AS n FROM games WHERE studio = ? AND live = 1').bind(slug).first()).n;
+
 // Games of the studio's that live off RookieGamers: up to 12 of { title, url, blurb }.
-function cleanLinks(list) {
+function cleanLinks(list, { open, own }) {
   if (!Array.isArray(list)) fail(400, 'Send links as a list of { title, url, blurb }.');
   const out = [];
   for (const l of list) {
@@ -233,6 +248,9 @@ function cleanLinks(list) {
     out.push({ title, url, ...(blurb ? { blurb } : {}) });
   }
   if (out.length > MAX_STUDIO_LINKS) fail(400, `A studio can list up to ${MAX_STUDIO_LINKS} outside games.`);
+  if (out.length && !open) fail(400, 'Publish a game on RookieGamers under this studio first. Then you can link your games on other stores.');
+  for (const l of out) if (!linkAllowed(l.url, own))
+    fail(400, `"${l.title}" can't link to ${bareHost(l.url) || 'that site'}. Outside games can link to ${STORE_NAMES}, or to your studio website once RookieGamers approves it. Links to other game sites aren't allowed.`);
   return out;
 }
 
@@ -242,7 +260,11 @@ export async function listStudios(DB, pid, admin = false) {
   const studios = (await q.all()).results.map(studioView);
   if (studios.length) {
     const rows = (await DB.prepare(`SELECT t.studio, t.role, p.* FROM studio_team t JOIN players p ON p.id = t.player_id WHERE t.studio IN (${studios.map(() => '?').join(',')}) ORDER BY t.added_at`).bind(...studios.map(x => x.slug)).all()).results;
-    for (const st of studios) st.team = rows.filter(r => r.studio === st.slug).map(r => ({ player: publicPlayer(r), role: r.role }));
+    const live = (await DB.prepare(`SELECT studio, COUNT(*) AS n FROM games WHERE live = 1 AND studio IN (${studios.map(() => '?').join(',')}) GROUP BY studio`).bind(...studios.map(x => x.slug)).all()).results;
+    for (const st of studios) {
+      st.team = rows.filter(r => r.studio === st.slug).map(r => ({ player: publicPlayer(r), role: r.role }));
+      st.liveGames = live.find(r => r.studio === st.slug)?.n || 0;
+    }
   }
   return studios;
 }
@@ -262,11 +284,18 @@ export async function saveStudio(DB, pid, b, admin = false) {
   if (b.name !== undefined) { f.name = cleanText(b.name, 40); if (f.name.length < 2) fail(400, 'Give the studio a name of at least 2 characters.'); }
   // The bio keeps its paragraphs (line breaks); everything else is cleaned like other text.
   if (b.bio !== undefined) f.bio = String(b.bio ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f<>]/g, '').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 1500);
+  const s = await getStudio(DB, slug);
+  if (s) await ownStudio(DB, pid, slug, admin);
   if (b.url !== undefined) {
     if (b.url && !HTTPS_RE.test(b.url)) fail(400, 'The studio website needs to be an https link.');
     f.url = b.url || null;
+    // A new website waits for an admin to approve it (an admin's own edit approves it).
+    if (!s || f.url !== s.url) f.site_ok = admin && f.url ? 1 : 0;
   }
-  if (b.links !== undefined) f.links = JSON.stringify(cleanLinks(b.links || []));
+  if (b.links !== undefined) {
+    const next = studioView({ ...(s || {}), ...f, slug, site_ok: f.site_ok ?? s?.site_ok });
+    f.links = JSON.stringify(cleanLinks(b.links || [], { open: s ? await liveGameCount(DB, slug) > 0 : false, own: ownHosts(next) }));
+  }
   // Only an admin sets the domain: it has to be attached to the Worker in Cloudflare first.
   if (b.domain !== undefined && admin) {
     f.domain = cleanDomain(b.domain);
@@ -275,9 +304,7 @@ export async function saveStudio(DB, pid, b, admin = false) {
       if (other) fail(409, `${f.domain} already points at the studio "${other.slug}".`);
     }
   }
-  const s = await getStudio(DB, slug);
   if (s) {
-    await ownStudio(DB, pid, slug, admin);
     if (Object.keys(f).length) await DB.prepare(`UPDATE studios SET ${Object.keys(f).map(k => `${k} = ?`).join(', ')} WHERE slug = ?`).bind(...Object.values(f), slug).run();
   } else {
     if (!STUDIO_SLUG_RE.test(slug)) fail(400, 'Pick a studio link name of lowercase letters, numbers and dashes, like "tenacie-games".');
@@ -286,9 +313,19 @@ export async function saveStudio(DB, pid, b, admin = false) {
       const n = await DB.prepare('SELECT COUNT(*) AS n FROM studios WHERE owner_id = ?').bind(pid).first();
       if (n.n >= 5) fail(400, 'Developers can have up to 5 studios for now.');
     }
-    await DB.prepare('INSERT INTO studios (slug, name, owner_id, url, bio, links, domain, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(slug, f.name, admin ? (b.owner || pid || null) : pid, f.url ?? null, f.bio ?? '', f.links ?? '[]', f.domain ?? null, now()).run();
+    await DB.prepare('INSERT INTO studios (slug, name, owner_id, url, bio, links, domain, site_ok, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(slug, f.name, admin ? (b.owner || pid || null) : pid, f.url ?? null, f.bio ?? '', f.links ?? '[]', f.domain ?? null, f.site_ok ?? 0, now()).run();
   }
+  return studioView(await getStudio(DB, slug));
+}
+
+// Admin only: approve or refuse the studio's website as its own site ({ siteOk }), and take its
+// page down or put it back ({ hidden }). Taking down keeps all its data.
+export async function moderateStudio(DB, slug, b) {
+  const s = await getStudio(DB, slug);
+  if (!s) fail(404, `There's no studio called "${slug}".`);
+  if (b.siteOk !== undefined) await DB.prepare('UPDATE studios SET site_ok = ? WHERE slug = ?').bind(b.siteOk ? 1 : 0, slug).run();
+  if (b.hidden !== undefined) await DB.prepare('UPDATE studios SET hidden_at = ? WHERE slug = ?').bind(b.hidden ? now() : null, slug).run();
   return studioView(await getStudio(DB, slug));
 }
 

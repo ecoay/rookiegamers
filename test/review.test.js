@@ -278,12 +278,15 @@ test('studio pages: bio, outside game links, a team of players, and the studio\'
   const { DB, env, newDev } = await setup();
   const ana = await newDev('ana'), bo = await newDev('bo');
   const cat = await createPlayer(DB, { name: 'Catalina', email: 'cat@example.com' });
-  await dev.saveStudio(DB, ana, { slug: 'fishtart', name: 'FishTart', bio: 'We make fish games.\n\n\n\nAnd tarts.', links: [{ title: 'Reef Rush', url: 'https://reef.example/play', blurb: 'Swim fast.' }, { title: '', url: '' }] });
+  await dev.saveStudio(DB, ana, { slug: 'fishtart', name: 'FishTart', bio: 'We make fish games.\n\n\n\nAnd tarts.' });
+  // Outside links open once the studio has a live game here (studio rules on /terms).
+  await DB.prepare(`INSERT INTO games (slug, title, kind, url, developer, owner_id, studio, live, released_at, created_at) VALUES ('fish-one', 'Fish One', 'linked', 'https://fish.example/', 'ana', ?, 'fishtart', 1, 0, 0)`).bind(ana).run();
+  await dev.saveStudio(DB, ana, { slug: 'fishtart', links: [{ title: 'Reef Rush', url: 'https://store.steampowered.com/app/1/Reef_Rush/', blurb: 'Swim fast.' }, { title: '', url: '' }] });
   let s = (await dev.listStudios(DB, ana))[0];
   assert.equal(s.bio, 'We make fish games.\n\nAnd tarts.');
-  assert.deepEqual(s.links, [{ title: 'Reef Rush', url: 'https://reef.example/play', blurb: 'Swim fast.' }]);
+  assert.deepEqual(s.links, [{ title: 'Reef Rush', url: 'https://store.steampowered.com/app/1/Reef_Rush/', blurb: 'Swim fast.' }]);
   await assert.rejects(dev.saveStudio(DB, ana, { slug: 'fishtart', links: [{ title: 'X', url: 'http://x.example' }] }), /https/);
-  await assert.rejects(dev.saveStudio(DB, ana, { slug: 'fishtart', links: Array.from({ length: 13 }, (_, i) => ({ title: 'G' + i, url: 'https://g.example/' + i })) }), /up to 12/);
+  await assert.rejects(dev.saveStudio(DB, ana, { slug: 'fishtart', links: Array.from({ length: 13 }, (_, i) => ({ title: 'G' + i, url: 'https://play.google.com/store/apps/details?id=g' + i })) }), /up to 12/);
 
   // Only an admin sets the domain.
   await dev.saveStudio(DB, ana, { slug: 'fishtart', domain: 'fishtart.com' });
@@ -309,7 +312,7 @@ test('studio pages: bio, outside game links, a team of players, and the studio\'
   const page = await (await worker.fetch(new Request('https://rg.test/studio/fishtart'), env, {})).text();
   assert.match(page, /class="lede studio-bio">We make fish games\.\n\nAnd tarts\.</);
   assert.match(page, /<h2>More games by FishTart<\/h2>/);
-  assert.match(page, /class="xgame" href="https:\/\/reef\.example\/play" target="_blank" rel="noopener"><b>Reef Rush<\/b><span>Swim fast\.<\/span><small>Plays on reef\.example/);
+  assert.match(page, /class="xgame" href="https:\/\/store\.steampowered\.com\/app\/1\/Reef_Rush\/" target="_blank" rel="noopener"><b>Reef Rush<\/b><span>Swim fast\.<\/span><small>Plays on store\.steampowered\.com/);
   assert.match(page, new RegExp(`class="smem" href="/u/${cat}">.*<b>Catalina</b><span>Lead artist</span>`));
   assert.match(page, /"jobTitle":"Lead artist"/);
 
@@ -343,7 +346,9 @@ test('the admin and developer pages show the studio forms, and their scripts par
   const { Script } = await import('node:vm');
   const admin = await signedIn(DB, 'boss3');
   await dev.becomeDeveloper(DB, { OPEN_DEVELOPERS: '1' }, admin.id);
-  await dev.saveStudio(DB, admin.id, { slug: 'boss-studio', name: 'Boss Studio', links: [{ title: 'Elsewhere', url: 'https://else.example/' }] });
+  await dev.saveStudio(DB, admin.id, { slug: 'boss-studio', name: 'Boss Studio', url: 'https://else.example/' });
+  await DB.prepare(`INSERT INTO games (slug, title, kind, url, developer, owner_id, studio, live, released_at, created_at) VALUES ('boss-live', 'Boss Live', 'linked', 'https://b.example/', 'boss', ?, 'boss-studio', 1, 0, 0)`).bind(admin.id).run();
+  await dev.saveStudio(DB, admin.id, { slug: 'boss-studio', links: [{ title: 'Elsewhere', url: 'https://apps.apple.com/app/id1' }] });
   await dev.addTeamMember(DB, admin.id, 'boss-studio', { player: admin.id, role: 'Boss' });
   env.ADMIN_PLAYERS = admin.id;
   // The team picker's API, from the signed-in page.
@@ -353,7 +358,9 @@ test('the admin and developer pages show the studio forms, and their scripts par
     const html = await (await worker.fetch(new Request('https://rg.test' + path, { headers: { cookie: admin.cookie } }), env, {})).text();
     assert.match(html, /data-studio="boss-studio"/, path);
     assert.match(html, /id="newStudio"/, path);
-    assert.match(html, /data-f="url" placeholder="https:\/\/" value="https:\/\/else\.example\/"/, path);
+    assert.match(html, /data-f="url" placeholder="https:\/\/" value="https:\/\/apps\.apple\.com\/app\/id1"/, path);
+    assert.equal(/data-mod=/.test(html), path === '/admin', path); // only admins approve websites and take pages down
+    assert.match(html, /Your website is waiting for approval/, path);
     assert.match(html, /data-role-of="p[a-f0-9]{20}" value="Boss"/, path);
     assert.equal(/name="domain"/.test(html), path === '/admin', path); // only admins set the domain
     assert.match(html, /<script src="\/crop\.js">/, path);

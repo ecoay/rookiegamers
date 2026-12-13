@@ -49,7 +49,7 @@ function art(g, cls = 'cv') {
 async function entryStats(DB, hackSlugs, me) {
   if (!hackSlugs.length) return [];
   const q = hackSlugs.map(() => '?').join(',');
-  const rows = (await DB.prepare(`SELECT g.*, e.hackathon, e.added_at FROM hackathon_entries e JOIN games g ON g.slug = e.game WHERE e.hackathon IN (${q}) ORDER BY e.added_at DESC`).bind(...hackSlugs).all()).results;
+  const rows = (await DB.prepare(`SELECT g.*, e.hackathon, e.added_at FROM hackathon_entries e JOIN games g ON g.slug = e.game WHERE e.hackathon IN (${q}) AND e.status = 'approved' ORDER BY e.added_at DESC`).bind(...hackSlugs).all()).results;
   if (!rows.length) return [];
   const games = [...new Set(rows.map(r => r.slug))], gq = games.map(() => '?').join(',');
   const [votes, plays, notes, mine, played] = await Promise.all([
@@ -120,6 +120,26 @@ const ago=t=>{const s=Math.max(0,(Date.now()-t)/1e3);return s<60?'just now':s<36
 const tick=()=>{document.querySelectorAll('[data-until]').forEach(e=>{const ms=+e.dataset.until-Date.now();e.textContent=ms>0?left(ms):'now'});document.querySelectorAll('[data-ago]').forEach(e=>e.textContent=ago(+e.dataset.ago))};
 document.querySelectorAll('time[data-t]').forEach(e=>e.textContent=new Date(+e.dataset.t).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}));tick();setInterval(tick,3e4)})();`;
 
+// The pop-up forms: host a hackathon (hub) and enter a game (a hackathon's page). Both post JSON
+// to /api/hackathons and show what happened in the form.
+const field = (label, input) => `<label>${label}${input}</label>`;
+const HOST_FORM = `<dialog class="dlg hkdlg" id="hostDlg"><form id="hostForm"><h3>Host a hackathon</h3><p>Pitch it and we'll review it, usually within a day. Once it's approved it shows up here and developers can enter their games.</p>
+${field('Name', '<input name="title" required minlength="3" maxlength="80" placeholder="Like One Button. No Mercy.">')}
+${field('Theme and rules', '<textarea name="blurb" required minlength="10" maxlength="2000" rows="4" placeholder="Make a game with just one input. 48 hours. Any engine."></textarea>')}
+${field('Prize (optional)', '<input name="prize" maxlength="200" placeholder="Like 5,000 gems, or a featured spot">')}
+<div class="two">${field('Voting opens', '<input type="datetime-local" name="voteOpen">')}${field('Voting closes', '<input type="datetime-local" name="voteClose" required>')}</div>
+<div class="row"><button class="b lime" type="submit">Send for review</button><button class="b out" type="button" data-close>Cancel</button></div><p class="fmsg" role="status"></p></form></dialog>`;
+const FORMS_JS = `<script>(()=>{const post=async(u,b)=>{const r=await fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Something went wrong.');return j};
+document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>document.getElementById(b.dataset.open).showModal());
+document.querySelectorAll('dialog [data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+const ms=v=>v?new Date(v).getTime():null;
+const hf=document.getElementById('hostForm');if(hf)hf.onsubmit=async e=>{e.preventDefault();const x=new FormData(hf),m=hf.querySelector('.fmsg');m.textContent='Sending...';
+ try{await post('/api/hackathons',{title:x.get('title'),blurb:x.get('blurb'),prize:x.get('prize'),voteOpen:ms(x.get('voteOpen')),voteClose:ms(x.get('voteClose'))});location.hash='mine';location.reload()}catch(err){m.textContent=err.message}};
+const ef=document.getElementById('enterForm');if(ef)ef.onsubmit=async e=>{e.preventDefault();const m=ef.querySelector('.fmsg');m.textContent='Sending...';
+ try{await post('/api/hackathons/'+ef.dataset.hk+'/enter',{game:new FormData(ef).get('game')});location.reload()}catch(err){m.textContent=err.message}};
+if(location.hash==='#host'&&document.getElementById('hostDlg'))document.getElementById('hostDlg').showModal();})();</script>`;
+const REVIEW = { pending: ['Waiting for review', 'soon'], rejected: ['Not approved', 'closed'], approved: ['Approved', 'open'] };
+
 function clock(h, n) {
   const p = phase(h, n), L = length(h);
   const until = p === 'upcoming' ? h.vote_open : h.vote_close;
@@ -143,7 +163,7 @@ async function feed(DB, slugs, limit = 6) {
   const q = slugs.map(() => '?').join(',');
   const [votes, adds] = await Promise.all([
     DB.prepare(`SELECT v.*, g.title AS gtitle, p.* , v.at AS vat FROM hackathon_votes v JOIN players p ON p.id = v.player_id JOIN games g ON g.slug = v.game WHERE v.hackathon IN (${q}) ORDER BY v.at DESC LIMIT ?`).bind(...slugs, limit).all(),
-    DB.prepare(`SELECT e.added_at, e.game, g.title, g.color, g.cover, g.kind, h.title AS htitle FROM hackathon_entries e JOIN games g ON g.slug = e.game JOIN hackathons h ON h.slug = e.hackathon WHERE e.hackathon IN (${q}) ORDER BY e.added_at DESC LIMIT ?`).bind(...slugs, limit).all(),
+    DB.prepare(`SELECT e.added_at, e.game, g.title, g.color, g.cover, g.kind, h.title AS htitle FROM hackathon_entries e JOIN games g ON g.slug = e.game JOIN hackathons h ON h.slug = e.hackathon WHERE e.hackathon IN (${q}) AND e.status = 'approved' ORDER BY e.added_at DESC LIMIT ?`).bind(...slugs, limit).all(),
   ]);
   const items = votes.results.map(r => { const p = publicPlayer(r);
     return { at: r.vat, avatar: p.avatar, text: `<b>${esc(p.name)}</b>${r.track === 'judge' ? ' <span class="tg">Judge</span>' : ''} ${r.note ? 'left feedback on' : `gave ${r.stars}★ to`} <b>${esc(r.gtitle)}</b>`, quote: r.note || '' }; })
@@ -162,7 +182,7 @@ function testers(e, h) {
 export async function hackathonsPage(DB, req) {
   const n = Date.now();
   const me = await viewer(DB, req);
-  const hacks = (await DB.prepare(`SELECT h.*, (SELECT COUNT(*) FROM hackathon_entries e WHERE e.hackathon = h.slug) AS entries,
+  const hacks = (await DB.prepare(`SELECT h.*, (SELECT COUNT(*) FROM hackathon_entries e WHERE e.hackathon = h.slug AND e.status = 'approved') AS entries,
     (SELECT COUNT(*) FROM hackathon_votes v WHERE v.hackathon = h.slug) AS votes, (SELECT MAX(at) FROM hackathon_votes v WHERE v.hackathon = h.slug) AS last FROM hackathons h WHERE h.published = 1`).all()).results;
   const live = hacks.filter(h => phase(h, n) !== 'closed');
   const show = live.length ? live : hacks;
@@ -173,8 +193,9 @@ export async function hackathonsPage(DB, req) {
   const featured = [...live].sort((a, b) => (phase(a, n) === 'voting' ? a.vote_close || Infinity : 1e15 + (a.vote_open || 0)) - (phase(b, n) === 'voting' ? b.vote_close || Infinity : 1e15 + (b.vote_open || 0)))[0] || hacks.sort((a, b) => (b.vote_close || 0) - (a.vote_close || 0))[0];
   const open = ents.filter(e => phase(H[e.hackathon], n) === 'voting');
   const needy = [...(open.length ? open : ents)].sort((a, b) => a.votes - b.votes || b.added_at - a.added_at)[0];
+  const mineReq = me ? (await DB.prepare('SELECT slug, title, review, review_note, published FROM hackathons WHERE submitted_by = ? ORDER BY created_at DESC LIMIT 5').bind(me.id).all()).results : [];
   const impact = me ? await Promise.all([
-    DB.prepare('SELECT COUNT(DISTINCT p.game) AS n FROM plays p JOIN hackathon_entries e ON e.game = p.game WHERE p.player_id = ?').bind(me.id).first(),
+    DB.prepare("SELECT COUNT(DISTINCT p.game) AS n FROM plays p JOIN hackathon_entries e ON e.game = p.game AND e.status = 'approved' WHERE p.player_id = ?").bind(me.id).first(),
     DB.prepare('SELECT COUNT(*) AS n FROM hackathon_votes WHERE player_id = ?').bind(me.id).first()]) : null;
   const chCard = h => { const p = phase(h, n), [sl, sc] = STATE[p], L = length(h), first = ents.find(e => e.hackathon === h.slug);
     return `<article class="ch" data-votes="${h.votes}" data-new="${h.created_at}" data-close="${p === 'closed' ? 9e15 : h.vote_close || 8e15}"><a class="chart" href="/hackathon/${esc(h.slug)}" style="--c:${hex(first?.color)}">${first && coverSrc(first) ? `<img src="${esc(sizedSrc(coverSrc(first), 640))}" alt="" loading="lazy">` : `<span class="poster">${esc(h.title)}</span>`}</a>
@@ -183,7 +204,7 @@ export async function hackathonsPage(DB, req) {
   const sorted = [...hacks].sort((a, b) => b.votes - a.votes || (b.last || 0) - (a.last || 0));
   const body = `<div class="hkgrid"><div class="hkmain">
 <section class="hero2"><div class="ht"><h1>Build weird.<br><span class="ul">Play together.</span></h1><p>Jam a game. Let the community break it.<br>Play the entries, vote, and tell the devs what you found.</p>
-<div class="cta2"><a class="b lime big" href="/dev">${icon('plus')}<span>Enter a game</span></a><a class="b out big" href="#playtest">${icon('pad')}<span>Find a game to test</span></a></div></div>
+<div class="cta2">${me ? `<button class="b lime big" type="button" data-open="hostDlg">${icon('plus')}<span>Host a hackathon</span></button>` : `<a class="b lime big" href="/signin?next=${encodeURIComponent('/hackathons#host')}">${icon('plus')}<span>Host a hackathon</span></a>`}<a class="b out big" href="#playtest">${icon('pad')}<span>Find a game to test</span></a></div></div>
 ${collage(ents.filter(e => coverSrc(e)).concat(ents.filter(e => !coverSrc(e))))}
 <div class="stats"><span>${SVG.bolt}<b>${live.length}</b><small>active ${live.length === 1 ? 'hackathon' : 'hackathons'}</small></span><span>${icon('cube')}<b>${compact(ents.length)}</b><small>playable entries</small></span><span>${icon('users')}<b>${compact(testersN)}</b><small>community testers</small></span></div></section>
 <section class="sec"><div class="sh2"><h2>Hackathons worth losing sleep over</h2>${hacks.length > 1 ? `<div class="tabs2" role="group" aria-label="Sort"><button type="button" class="on" data-sort="votes" aria-pressed="true">Trending</button><button type="button" data-sort="new" aria-pressed="false">New</button><button type="button" data-sort="close" aria-pressed="false">Closing soon</button></div>` : ''}</div>
@@ -192,19 +213,24 @@ ${hacks.length ? `<div class="chs" id="chs">${sorted.map(chCard).join('')}</div>
 ${ents.length ? `<div class="pcs">${ents.slice(0, 12).map(e => playCard(e, H[e.hackathon], { me, showHack: hacks.length > 1 })).join('')}</div>` : '<p class="empty2">Entries show up here as soon as they are added.</p>'}</section>
 </div>
 <aside class="hkside">${featured ? clock(featured, n) : ''}
+${mineReq.length ? `<section class="side mine" id="mine"><h2>${icon('star')}Your hackathons</h2>${mineReq.map(r => { const [l, c] = REVIEW[r.review] || REVIEW.approved; return `<div class="mr"><a href="/hackathon/${esc(r.slug)}">${esc(r.title)}</a><span class="pills"><span class="pill-s ${c}">${l}</span></span>${r.review === 'rejected' && r.review_note ? `<p class="mut">${esc(r.review_note)}</p>` : ''}</div>`; }).join('')}</section>` : ''}
 ${impact ? `<section class="side imp"><h2>Your impact</h2><div><span>${icon('play')}<b>${impact[0]?.n || 0}</b> playtests</span><span>${icon('star')}<b>${impact[1]?.n || 0}</b> votes</span></div><p>You're helping games get better. Keep it up!</p></section>` : ''}
 <section class="side feed"><h2>${SVG.dot}Happening now</h2>${fd.length ? `<ul>${fd.map(feedItem).join('')}</ul>` : '<p class="mut">Votes and comments show up here live.</p>'}</section>
 ${testers(needy, needy ? H[needy.hackathon] : null)}</aside></div>`;
   const sortJS = `<script>(()=>{const box=document.getElementById('chs');document.querySelectorAll('[data-sort]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-sort]').forEach(x=>{x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b)});const k=b.dataset.sort,c=[...box.children];
 c.sort((x,y)=>k==='votes'?y.dataset.votes-x.dataset.votes:k==='new'?y.dataset.new-x.dataset.new:x.dataset.close-y.dataset.close);c.forEach(e=>box.append(e))})})();</script>`;
-  return html(shell({ me, title: 'Hackathons · RookieGamers', desc: 'RookieGamers hackathons: jam a game, play the entries, vote and leave feedback for the devs.', path: '/hackathons', body, scripts: sortJS }));
+  return html(shell({ me, title: 'Hackathons · RookieGamers', desc: 'RookieGamers hackathons: jam a game, play the entries, vote and leave feedback for the devs.', path: '/hackathons', body: body + (me ? HOST_FORM : ''), scripts: sortJS + FORMS_JS }));
 }
 
 export async function hackathonPage(DB, req, slug, isAdmin) {
   const h = await getHackathon(DB, slug);
   const me = await viewer(DB, req);
-  if (!h || (!h.published && !(me && isAdmin(me.id)))) return null;
+  const mineH = !!me && h && h.submitted_by === me.id;
+  if (!h || (!h.published && !(me && isAdmin(me.id)) && !mineH)) return null;
   const n = Date.now(), p = phase(h, n);
+  // The signed-in developer's games: ones they can still enter, and ones waiting for approval.
+  const myGames = me && h.published && p !== 'closed' ? (await DB.prepare('SELECT g.slug, g.title, e.status FROM games g LEFT JOIN hackathon_entries e ON e.game = g.slug AND e.hackathon = ? WHERE g.owner_id = ? ORDER BY g.title').bind(slug, me.id).all()).results : [];
+  const canEnter = myGames.filter(g => !g.status), waitingMine = myGames.filter(g => g.status === 'pending');
   const [ents, jury, t, fd] = await Promise.all([entryStats(DB, [slug], me), judges(DB, slug), tally(DB, slug), feed(DB, [slug], 8)]);
   const amJudge = !!me && jury.some(j => j.id === me.id);
   const testersN = (await DB.prepare('SELECT COUNT(DISTINCT player_id) AS n FROM hackathon_votes WHERE hackathon = ?').bind(slug).first())?.n || 0;
@@ -215,10 +241,11 @@ export async function hackathonPage(DB, req, slug, isAdmin) {
   const needy = [...ents].sort((a, b) => a.votes - b.votes)[0];
   const body = `<div class="hkgrid"><div class="hkmain">
 <p class="crumb"><a href="/hackathons">${icon('chev', 'sm back')}All hackathons</a></p>
-<section class="hero2 one"><div class="ht">${h.published ? '' : '<p class="note err">Not published: only admins can see this page.</p>'}<h1>${esc(h.title)}</h1>
+<section class="hero2 one"><div class="ht">${h.published ? '' : h.review === 'pending' ? '<p class="note err">Waiting for review: only you and the RookieGamers team can see this page.</p>' : h.review === 'rejected' ? `<p class="note err">Not approved${h.review_note ? `: ${esc(h.review_note)}` : '.'}</p>` : '<p class="note err">Not published: only admins can see this page.</p>'}<h1>${esc(h.title)}</h1>
 ${h.blurb ? `<p class="about">${esc(h.blurb)}</p>` : ''}
 <div class="pills">${length(h) ? `<span class="pill-g">${SVG.bolt}${esc(length(h).short)}</span>` : ''}<span class="pill-s ${STATE[p][1]}">${STATE[p][0]}</span>${h.prize ? `<span class="pill-p">Prize: ${esc(h.prize)}</span>` : ''}</div>
-<div class="cta2"><a class="b lime big" href="#entries">${icon('pad')}<span>Play the entries</span></a><a class="b out big" href="/dev">${icon('plus')}<span>Enter a game</span></a></div></div>
+<div class="cta2"><a class="b lime big" href="#entries">${icon('pad')}<span>Play the entries</span></a>${!h.published || p === 'closed' ? '' : !me ? `<a class="b out big" href="/signin?next=${encodeURIComponent('/hackathon/' + slug)}">${icon('plus')}<span>Enter your game</span></a>` : canEnter.length ? `<button class="b out big" type="button" data-open="enterDlg">${icon('plus')}<span>Enter your game</span></button>` : `<a class="b out big" href="/dev">${icon('plus')}<span>${myGames.length ? 'Make another game' : 'Make a game to enter'}</span></a>`}</div>
+${waitingMine.length ? `<p class="waitn">Waiting for approval: ${waitingMine.map(g => `<b>${esc(g.title)}</b>`).join(', ')}</p>` : ''}</div>
 ${collage(ents.filter(e => coverSrc(e)).concat(ents.filter(e => !coverSrc(e))))}
 <div class="stats"><span>${icon('cube')}<b>${ents.length}</b><small>${ents.length === 1 ? 'entry' : 'entries'}</small></span><span>${icon('star')}<b>${compact(votesN)}</b><small>votes</small></span><span>${icon('users')}<b>${compact(testersN)}</b><small>testers</small></span></div></section>
 ${amJudge ? '<div class="judge">You\'re a judge. Your votes count on the judges\' board.</div>' : ''}
@@ -235,5 +262,8 @@ ${jury.length ? `<section class="side jury"><h2>${icon('shield')}Judges</h2><div
  const send=async n=>{msg.textContent='Saving...';try{const r=await fetch('/api/hackathons/'+e.dataset.hk+'/vote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:g,stars:n,note:note?note.value:''})});const j=await r.json().catch(()=>({}));
   if(!r.ok){msg.textContent=j.error||'Could not save.';return}cur=n;bs.forEach(b=>b.classList.toggle('on',+b.dataset.s<=n));msg.textContent='You voted '+n+' of 5. Change it any time before voting closes.'}catch(err){msg.textContent='Could not save. Try again.'}};
  bs.forEach(b=>b.onclick=()=>send(+b.dataset.s));if(note)note.onchange=()=>{if(cur)send(cur);else msg.textContent='Pick your stars to send the comment.'}});</script>` : '';
-  return html(shell({ me, title: `${h.title} · RookieGamers hackathon`, desc: (h.blurb || '').slice(0, 160) || `Play the ${h.title} entries on RookieGamers and vote.`, path: '/hackathon/' + slug, body, scripts: voteJS, robots: h.published ? undefined : 'noindex' }));
+  const enterForm = canEnter.length ? `<dialog class="dlg hkdlg" id="enterDlg"><form id="enterForm" data-hk="${esc(slug)}"><h3>Enter your game</h3><p>Pick one of your games. It shows up here once the RookieGamers team approves it, and it can be played from the hackathon even before it's published.</p>
+${field('Your game', `<select name="game" required>${canEnter.map(g => `<option value="${esc(g.slug)}">${esc(g.title)}</option>`).join('')}</select>`)}
+<div class="row"><button class="b lime" type="submit">Send entry</button><button class="b out" type="button" data-close>Cancel</button></div><p class="fmsg" role="status"></p></form></dialog>` : '';
+  return html(shell({ me, title: `${h.title} · RookieGamers hackathon`, desc: (h.blurb || '').slice(0, 160) || `Play the ${h.title} entries on RookieGamers and vote.`, path: '/hackathon/' + slug, body: body + enterForm, scripts: voteJS + FORMS_JS, robots: h.published ? undefined : 'noindex' }));
 }

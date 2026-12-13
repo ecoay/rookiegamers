@@ -6,7 +6,7 @@ import { migrate } from '../src/db.js';
 import { newSession } from '../src/auth.js';
 
 register('./md-loader.mjs', import.meta.url);
-const { hackathonAdmin, castVote, tally, adminHackathonsSection } = await import('../src/hackathons.js');
+const { hackathonAdmin, castVote, tally, adminHackathonsSection, adminHackathonQueue } = await import('../src/hackathons.js');
 const { hackathonsPage, hackathonPage } = await import('../src/hackathon-pages.js');
 const { default: worker } = await import('../src/worker.js');
 
@@ -130,4 +130,44 @@ test('hackathons: unpublished entries play from /play but stay off the catalog',
   // Unpublishing the hackathon hides the entry again.
   await admin(DB, 'POST', '', { slug: 'jam', title: 'Jam', published: false });
   assert.equal((await go('/play/draft')).status, 404);
+});
+
+test('hackathons: players pitch hackathons and enter their own games; admins approve', async () => {
+  const { DB, g, t } = await setup();
+  const SITE = 'https://rg.test', env = { DB, SITE_URL: SITE, ADMIN_PLAYERS: A, ASSETS: { fetch: async () => new Response('', { status: 404 }) } };
+  const sidOf = async p => String(await newSession(DB, new Request(SITE), p)).match(/rg_sid=([^;]+)/)[1];
+  const [sa, sb] = [await sidOf(A), await sidOf(B)];
+  const go = (path, sid, body) => worker.fetch(new Request(SITE + path, body ? { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'rg_sid=' + sid }, body: JSON.stringify(body) } : { headers: sid ? { cookie: 'rg_sid=' + sid } : {} }), env, { waitUntil() {} });
+  // B pitches one.
+  assert.equal((await go('/api/hackathons', null, { title: 'x' })).status, 401, 'needs a session');
+  assert.equal((await go('/api/hackathons', sb, { title: 'Tiny Jam', blurb: 'short' })).status, 400);
+  const r = await go('/api/hackathons', sb, { title: 'Tiny Jam!', blurb: 'Make a game smaller than a room.', voteClose: t + 86400e3 });
+  assert.equal(r.status, 200);
+  const { slug } = await r.json();
+  assert.equal(slug, 'tiny-jam');
+  assert.doesNotMatch(await (await go('/hackathons')).text(), /Tiny Jam/, 'not listed until approved');
+  assert.equal((await go('/hackathon/tiny-jam')).status, 404, 'hidden from others');
+  assert.match(await (await go('/hackathon/tiny-jam', sb)).text(), /Waiting for review/, 'the pitcher can see it');
+  assert.match(await (await go('/hackathons', sb)).text(), /Your hackathons/);
+  assert.match(await adminHackathonQueue(DB), /Hackathon: Tiny Jam!/);
+  await admin(DB, 'POST', '/tiny-jam/review', { status: 'approved' });
+  assert.match(await (await go('/hackathons')).text(), /Tiny Jam/);
+
+  // B enters a game they own; it waits for approval.
+  await DB.prepare('UPDATE games SET owner_id = ? WHERE slug = ?').bind(B, g[0]).run();
+  assert.equal((await go('/api/hackathons/tiny-jam/enter', sb, { game: g[1] })).status, 403, 'not their game');
+  assert.equal((await go('/api/hackathons/tiny-jam/enter', sb, { game: g[0] })).status, 200);
+  assert.equal((await go('/api/hackathons/tiny-jam/enter', sb, { game: g[0] })).status, 409);
+  assert.match(await (await go('/hackathon/tiny-jam', sb)).text(), /Waiting for approval/);
+  assert.equal((await castVote(DB, A, 'tiny-jam', { game: g[0], stars: 5 })).status, 404, 'pending entries take no votes');
+  // Saving the admin form with nothing ticked leaves the request alone.
+  await admin(DB, 'POST', '/tiny-jam/entries', { games: [] });
+  assert.equal((await DB.prepare("SELECT status FROM hackathon_entries WHERE game = ?").bind(g[0]).first()).status, 'pending');
+  await admin(DB, 'POST', '/tiny-jam/entries/' + g[0], { status: 'approved' });
+  assert.equal((await DB.prepare("SELECT status FROM hackathon_entries WHERE game = ?").bind(g[0]).first()).status, 'approved');
+
+  // A rejected pitch tells the pitcher why.
+  const r2 = await (await go('/api/hackathons', sb, { title: 'Bad Jam', blurb: 'Something we will not run.', voteClose: t + 86400e3 })).json();
+  await admin(DB, 'POST', '/' + r2.slug + '/review', { status: 'rejected', note: 'Too close to Tiny Jam' });
+  assert.match(await (await go('/hackathon/' + r2.slug, sb)).text(), /Too close to Tiny Jam/);
 });

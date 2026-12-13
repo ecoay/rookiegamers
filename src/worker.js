@@ -7,7 +7,7 @@ import { apiV1, apiPortal, apiDev, json, CORS } from './api.js';
 import { mcp } from './mcp.js';
 import { oauthRoute } from './oauth.js';
 import { adminPage, adminSession, isAdmin } from './admin.js';
-import { hackathonAdmin, hackathonVoteApi, HACK_SLUG_RE } from './hackathons.js';
+import { hackathonAdmin, hackathonPlayerApi, HACK_SLUG_RE } from './hackathons.js';
 import { hackathonsPage, hackathonPage } from './hackathon-pages.js';
 import { page, notFoundPage, studioPage } from './pages.js';
 import { archiveMonth } from './play.js';
@@ -138,7 +138,7 @@ async function handle(req, env, ctx) {
       if (path === '/api/admin/hackathons' || path.startsWith('/api/admin/hackathons/')) return await hackathonAdmin(req, DB, url);
       return await apiDev(req, env, DB, url, { admin: true });
     }
-    if ((m = path.match(/^\/api\/hackathons\/([a-z0-9-]{1,32})\/vote$/))) return await hackathonVoteApi(req, DB, m[1]);
+    if (path === '/api/hackathons' || path.startsWith('/api/hackathons/')) return await hackathonPlayerApi(req, DB, path);
     if (path.startsWith('/api/')) return await apiPortal(req, env, DB, url);
     if (path === '/auth/email') return await emailVerify(DB, req);
     if (path === '/admin') return await adminPage(DB, env, req);

@@ -2,7 +2,7 @@ import { sessionPlayer } from './auth.js';
 import { coverSrc } from './db.js';
 import { devGameView, reviewQueue, listStudios } from './dev.js';
 import { layout, html, esc, viewer } from './pages.js';
-import { adminHackathonsSection, HACK_ADMIN_JS } from './hackathons.js';
+import { adminHackathonsSection, adminHackathonQueue, HACK_ADMIN_JS } from './hackathons.js';
 
 // The admin page (/admin): the portal owner edits any game, uploads covers, publishes and
 // features games, works the first-game review queue and makes developer invites, all while signed
@@ -137,6 +137,7 @@ export async function adminPage(DB, env, req) {
 <p>${esc(q.blurb)}</p>${(q.warnings || []).map(w => `<p class="note">${esc(w)}</p>`).join('')}
 <p>${q.previewUrl ? `<a href="${esc(q.previewUrl)}" target="_blank" rel="noopener">Play build ${esc(q.version)}</a>` : q.url ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">Open ${esc(q.url)}</a>` : ''}</p>
 <div class="acts"><button class="btn" type="button" data-review="approved">Approve</button><input placeholder="Why it isn't approved (the developer sees this)" aria-label="Reason"><button class="btn ghost" type="button" data-review="rejected">Reject</button><span class="msg"></span></div></div>`).join('') : '<p class="muted">Nothing waiting. A new developer\'s first game shows up here when they publish it.</p>'}
+${await adminHackathonQueue(DB)}
 <h2>Games</h2>${games.map(g => gameForm(g, studios)).join('')}
 ${await adminHackathonsSection(DB, games)}
 <h2>Game studios</h2>${studiosSection(studios, 'A studio has a name, icon, bio, outside game links and a team. Pick it on a game above and the game page shows the studio\'s icon and links to its studio page.', true)}

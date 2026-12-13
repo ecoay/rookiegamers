@@ -4,6 +4,8 @@
 //   node rg.mjs create <slug> --title "My Game"       create the listing (add --linked --url https://... for your own site)
 //   node rg.mjs deploy <dir> --game <slug> [--version 1.0.1] [--no-publish]
 //   node rg.mjs publish <slug> [--version 1.0.1]
+//   node rg.mjs deploy <dir> --game <slug> --hackathon <hackathon>   upload and enter a hackathon (never published)
+//   node rg.mjs hackathons | enter <slug> <hackathon>
 //   node rg.mjs set <slug> --social-accounts on|off      change a setting (also --title, --blurb, --url)
 //   node rg.mjs games | stats <slug> | server-key <slug>
 // Set ROOKIEGAMERS_API_KEY (make a key at https://rookiegamers.com/dev). ROOKIEGAMERS_URL points elsewhere for testing.
@@ -40,6 +42,8 @@ async function walk(dir) {
   return out;
 }
 
+const enterReport = r => console.log(r.message || 'Entered.');
+
 function report(r) {
   for (const p of r.problems || []) console.log('  ✗ ' + p);
   for (const w of r.warnings || []) console.log('  ! ' + w);
@@ -71,10 +75,18 @@ if (cmd === 'init') {
     process.stdout.write('.');
   }
   console.log('');
-  if (flags['no-publish']) console.log(`Uploaded. Publish with: node rg.mjs publish ${slug} --version ${version}`);
+  if (flags.hackathon) enterReport(await api('POST', `/api/dev/games/${slug}/hackathon`, { hackathon: flags.hackathon }));
+  else if (flags['no-publish']) console.log(`Uploaded. Publish with: node rg.mjs publish ${slug} --version ${version}`);
   else report(await api('POST', `/api/dev/games/${slug}/publish`, { version }));
 } else if (cmd === 'publish') {
   report(await api('POST', `/api/dev/games/${args[0] || die('Usage: rg publish <slug>')}/publish`, { version: flags.version }));
+} else if (cmd === 'hackathons') {
+  const r = await api('GET', '/api/dev/hackathons');
+  if (!r.open.length) console.log('No hackathons are taking entries right now.');
+  for (const h of r.open) console.log(`${h.slug.padEnd(24)} ${h.title}  (entries close ${h.entriesClose ? new Date(h.entriesClose).toLocaleString() : 'with voting'})`);
+  for (const e of r.entries) console.log(`  ${e.game} in ${e.hackathon}: ${e.status}${e.shareUrl ? `  share: ${e.shareUrl}` : ''}`);
+} else if (cmd === 'enter') {
+  enterReport(await api('POST', `/api/dev/games/${args[0] || die('Usage: rg enter <slug> <hackathon>')}/hackathon`, { hackathon: args[1] || die('Usage: rg enter <slug> <hackathon>') }));
 } else if (cmd === 'set') {
   const slug = args[0] || die('Usage: rg set <slug> --social-accounts on|off');
   const body = { title: flags.title, blurb: flags.blurb, url: flags.url, socialAccounts: onOff(flags['social-accounts']) };
@@ -90,5 +102,5 @@ if (cmd === 'init') {
   const r = await api('POST', `/api/dev/games/${args[0] || die('Usage: rg server-key <slug>')}/server-key`, {});
   console.log(`Server key (shown once, keep it on your server only):\n${r.key}`);
 } else {
-  console.log(`RookieGamers CLI\n  init <slug>            starter game\n  create <slug>          create the listing\n  deploy <dir> --game s  upload and publish\n  publish <slug>         publish the latest build\n  set <slug> --social-accounts on|off  change a setting\n  games                  your games\n  stats <slug>           plays and playtime\n  server-key <slug>      key for trusted server scores\nDocs: ${SITE}/docs`);
+  console.log(`RookieGamers CLI\n  init <slug>            starter game\n  create <slug>          create the listing\n  deploy <dir> --game s  upload and publish\n  deploy <dir> --game s --hackathon h  upload and enter a hackathon\n  hackathons             hackathons taking entries\n  enter <slug> <hack>    enter a game in a hackathon\n  publish <slug>         publish the latest build\n  set <slug> --social-accounts on|off  change a setting\n  games                  your games\n  stats <slug>           plays and playtime\n  server-key <slug>      key for trusted server scores\nDocs: ${SITE}/docs`);
 }

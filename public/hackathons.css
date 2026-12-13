@@ -178,6 +178,25 @@
 .pod li b { display: block; font-size: 16px; }
 .pod li small { color: var(--muted); }
 
+/* host a hackathon / enter a game */
+.hkdlg { max-width: 520px; width: calc(100% - 24px); }
+.hkdlg form { display: flex; flex-direction: column; gap: 12px; }
+.hkdlg p { margin: 0; }
+.hkdlg label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.hkdlg input, .hkdlg textarea, .hkdlg select { background: var(--panel2); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; color: var(--text); font: 15px var(--sans); color-scheme: dark; width: 100%; }
+.hkdlg textarea { resize: vertical; }
+.hkdlg .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.hkdlg .two label, .hkdlg input { min-width: 0; }
+.hkdlg .row { display: flex; gap: 10px; }
+.hkdlg .fmsg { min-height: 1em; color: var(--gold); font-size: 14px; }
+.ht .waitn { margin: 12px 0 0; color: var(--gold); font: 600 14px var(--sans); }
+.mine .mr { padding: 8px 0; border-top: 1px solid var(--line); }
+.mine .mr:first-of-type { border-top: 0; }
+.mine .mr a { font-weight: 700; margin-right: 8px; }
+.mine .pills { display: inline-flex; margin: 0; }
+.mine p { margin: 4px 0 0; font-size: 13px; }
+@media (max-width: 520px) { .hkdlg .two { grid-template-columns: 1fr; } }
+
 @media (max-width: 1180px) {
   .hkgrid { grid-template-columns: minmax(0, 1fr); }
   .hkside { position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }

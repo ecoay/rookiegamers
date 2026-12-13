@@ -162,6 +162,14 @@ const COLUMNS = [
   // keep_open: unpublished hackathon entries stay playable after voting closes. Off: they close with
   // the voting, and only the entries the admin publishes (like the winners) stay on the site.
   'ALTER TABLE hackathons ADD COLUMN keep_open INTEGER NOT NULL DEFAULT 0',
+  // Hackathons players propose (src/hackathons.js): submitted_by is the player, review is 'pending',
+  // 'approved' or 'rejected' (null: made by an admin), review_note the reason it was turned down.
+  'ALTER TABLE hackathons ADD COLUMN submitted_by TEXT',
+  'ALTER TABLE hackathons ADD COLUMN review TEXT',
+  'ALTER TABLE hackathons ADD COLUMN review_note TEXT',
+  // Entries a developer sent in themselves wait as 'pending' until an admin approves them.
+  "ALTER TABLE hackathon_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'",
+  'ALTER TABLE hackathon_entries ADD COLUMN submitted_by TEXT',
 ];
 
 export async function migrate(DB) {
@@ -295,7 +303,7 @@ export const getGame = (DB, slug) => DB.prepare('SELECT * FROM games WHERE slug 
 // It stays off the catalog, search and sitemap. Hosted entries play their live build or, if they
 // have none yet, their newest upload.
 export async function inHackathon(DB, slug) {
-  return !!await DB.prepare('SELECT 1 FROM hackathon_entries e JOIN hackathons h ON h.slug = e.hackathon WHERE e.game = ? AND h.published = 1 AND (h.keep_open = 1 OR h.vote_close IS NULL OR h.vote_close > ?) LIMIT 1').bind(slug, now()).first();
+  return !!await DB.prepare("SELECT 1 FROM hackathon_entries e JOIN hackathons h ON h.slug = e.hackathon WHERE e.game = ? AND e.status = 'approved' AND h.published = 1 AND (h.keep_open = 1 OR h.vote_close IS NULL OR h.vote_close > ?) LIMIT 1").bind(slug, now()).first();
 }
 export async function playableGame(DB, slug) {
   const g = await getGame(DB, slug);

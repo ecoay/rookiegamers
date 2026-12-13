@@ -23,7 +23,7 @@ export function phase(h, t = now()) {
 }
 
 export async function entries(DB, slug) {
-  return (await DB.prepare('SELECT g.*, e.added_at FROM hackathon_entries e JOIN games g ON g.slug = e.game WHERE e.hackathon = ? ORDER BY e.added_at, g.title').bind(slug).all()).results;
+  return (await DB.prepare("SELECT g.*, e.added_at FROM hackathon_entries e JOIN games g ON g.slug = e.game WHERE e.hackathon = ? AND e.status = 'approved' ORDER BY e.added_at, g.title").bind(slug).all()).results;
 }
 
 export async function judges(DB, slug) {
@@ -46,7 +46,7 @@ export async function castVote(DB, pid, slug, body) {
   if (p === 'upcoming') return { status: 403, error: 'Voting hasn\'t opened yet.' };
   if (p === 'closed') return { status: 403, error: 'Voting has closed.' };
   const game = String(body.game || '');
-  const entered = await DB.prepare('SELECT 1 FROM hackathon_entries WHERE hackathon = ? AND game = ?').bind(slug, game).first();
+  const entered = await DB.prepare("SELECT 1 FROM hackathon_entries WHERE hackathon = ? AND game = ? AND status = 'approved'").bind(slug, game).first();
   if (!entered) return { status: 404, error: 'That game isn\'t in this hackathon.' };
   const stars = Number(body.stars);
   if (!Number.isInteger(stars) || stars < 1 || stars > 5) return { status: 400, error: 'Pick 1 to 5 stars.' };
@@ -90,16 +90,33 @@ async function adminRoute(DB, method, [slug, sub, id], b, url) {
       return { ok: true };
     }
   }
-  if (sub === 'entries' && method === 'POST') {
+  if (sub === 'entries' && !id && method === 'POST') {
     const want = [...new Set((Array.isArray(b.games) ? b.games : []).map(String))].slice(0, 200);
     const known = want.length ? (await DB.prepare(`SELECT slug FROM games WHERE slug IN (${want.map(() => '?').join(',')})`).bind(...want).all()).results.map(r => r.slug) : [];
     const t = now();
     const keep = new Set(known);
-    const had = (await DB.prepare('SELECT game FROM hackathon_entries WHERE hackathon = ?').bind(slug).all()).results.map(r => r.game);
+    const rows = (await DB.prepare('SELECT game, status FROM hackathon_entries WHERE hackathon = ?').bind(slug).all()).results;
+    const had = rows.filter(r => r.status === 'approved').map(r => r.game), waiting = rows.filter(r => r.status !== 'approved').map(r => r.game);
+    // Unticking removes an entry; ticking a game that was waiting for approval approves it.
     const stmts = had.filter(g => !keep.has(g)).map(g => DB.prepare('DELETE FROM hackathon_entries WHERE hackathon = ? AND game = ?').bind(slug, g))
-      .concat(known.filter(g => !had.includes(g)).map(g => DB.prepare('INSERT INTO hackathon_entries (hackathon, game, added_at) VALUES (?, ?, ?)').bind(slug, g, t)));
+      .concat(known.filter(g => waiting.includes(g)).map(g => DB.prepare("UPDATE hackathon_entries SET status = 'approved', added_at = ? WHERE hackathon = ? AND game = ?").bind(t, slug, g)))
+      .concat(known.filter(g => !had.includes(g) && !waiting.includes(g)).map(g => DB.prepare('INSERT INTO hackathon_entries (hackathon, game, added_at) VALUES (?, ?, ?)').bind(slug, g, t)));
     if (stmts.length) await DB.batch(stmts);
     return { ok: true, entries: known };
+  }
+  // A hackathon a player proposed: approve (it goes up on /hackathons) or reject with a reason.
+  if (sub === 'review' && method === 'POST') {
+    if (b.status === 'approved') await DB.prepare("UPDATE hackathons SET review = 'approved', review_note = NULL, published = 1 WHERE slug = ?").bind(slug).run();
+    else if (b.status === 'rejected') await DB.prepare("UPDATE hackathons SET review = 'rejected', review_note = ?, published = 0 WHERE slug = ?").bind(cleanText(b.note, 300) || null, slug).run();
+    else return { status: 400, error: 'Approve or reject.' };
+    return { ok: true };
+  }
+  // An entry a developer sent in: approve it, or reject (removes the request).
+  if (sub === 'entries' && id && method === 'POST') {
+    if (b.status === 'approved') await DB.prepare("UPDATE hackathon_entries SET status = 'approved', added_at = ? WHERE hackathon = ? AND game = ?").bind(now(), slug, id).run();
+    else if (b.status === 'rejected') await DB.prepare("DELETE FROM hackathon_entries WHERE hackathon = ? AND game = ? AND status != 'approved'").bind(slug, id).run();
+    else return { status: 400, error: 'Approve or reject.' };
+    return { ok: true };
   }
   if (sub === 'judges' && method === 'POST') {
     const pid = String(b.player || '');
@@ -129,19 +146,61 @@ async function saveHackathon(DB, b) {
   const prize = cleanText(b.prize, 200);
   const t = now();
   await DB.prepare(`INSERT INTO hackathons (slug, title, blurb, prize, vote_open, vote_close, published, keep_open, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (slug) DO UPDATE SET title = excluded.title, blurb = excluded.blurb, prize = excluded.prize, vote_open = excluded.vote_open, vote_close = excluded.vote_close, published = excluded.published, keep_open = excluded.keep_open`)
+    ON CONFLICT (slug) DO UPDATE SET title = excluded.title, blurb = excluded.blurb, prize = excluded.prize, vote_open = excluded.vote_open, vote_close = excluded.vote_close, published = excluded.published, keep_open = excluded.keep_open,
+      review = CASE WHEN excluded.published = 1 AND hackathons.review = 'pending' THEN 'approved' ELSE hackathons.review END`)
     .bind(slug, title, blurb, prize, open, close, b.published ? 1 : 0, b.keepOpen ? 1 : 0, t).run();
   return { ok: true, slug };
 }
 
-export async function hackathonVoteApi(req, DB, slug) {
+const MAX_PENDING = 3, MAX_ENTRIES = 3;
+
+// A signed-in player proposes a hackathon. It waits, unpublished, for an admin to approve it.
+export async function proposeHackathon(DB, pid, b) {
+  const title = cleanText(b.title, 80);
+  if (title.length < 3) return { status: 400, error: 'Give it a title.' };
+  const blurb = String(b.blurb ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, 2000);
+  if (blurb.length < 10) return { status: 400, error: 'Tell people the theme and rules.' };
+  const open = toTime(b.voteOpen), close = toTime(b.voteClose);
+  if (open === undefined || close === undefined) return { status: 400, error: 'Pick valid voting dates.' };
+  if (!close) return { status: 400, error: 'Pick when voting closes.' };
+  if (close <= now()) return { status: 400, error: 'Voting has to close in the future.' };
+  if (open && close <= open) return { status: 400, error: 'Voting has to close after it opens.' };
+  const waiting = await DB.prepare("SELECT COUNT(*) AS n FROM hackathons WHERE submitted_by = ? AND review = 'pending'").bind(pid).first();
+  if (waiting.n >= MAX_PENDING) return { status: 429, error: 'You have 3 hackathons waiting for review. Wait for those first.' };
+  const base = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 26) || 'jam';
+  let slug = base;
+  for (let i = 2; await getHackathon(DB, slug); i++) slug = `${base}-${i}`;
+  await DB.prepare(`INSERT INTO hackathons (slug, title, blurb, prize, vote_open, vote_close, published, keep_open, submitted_by, review, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'pending', ?)`).bind(slug, title, blurb, cleanText(b.prize, 200), open, close, pid, now()).run();
+  return { status: 200, ok: true, slug };
+}
+
+// A developer enters one of their own games; it shows once an admin approves it.
+export async function enterGame(DB, pid, slug, b) {
+  const h = await getHackathon(DB, slug);
+  if (!h || !h.published) return { status: 404, error: 'Unknown hackathon.' };
+  if (phase(h) === 'closed') return { status: 403, error: 'This hackathon is over.' };
+  const g = await DB.prepare('SELECT slug, owner_id FROM games WHERE slug = ?').bind(String(b.game || '')).first();
+  if (!g || g.owner_id !== pid) return { status: 403, error: 'You can only enter your own games.' };
+  if (await DB.prepare('SELECT 1 FROM hackathon_entries WHERE hackathon = ? AND game = ?').bind(slug, g.slug).first()) return { status: 409, error: 'That game is already entered.' };
+  const mine = await DB.prepare('SELECT COUNT(*) AS n FROM hackathon_entries WHERE hackathon = ? AND submitted_by = ?').bind(slug, pid).first();
+  if (mine.n >= MAX_ENTRIES) return { status: 429, error: 'You can enter up to 3 games per hackathon.' };
+  await DB.prepare("INSERT INTO hackathon_entries (hackathon, game, added_at, status, submitted_by) VALUES (?, ?, ?, 'pending', ?)").bind(slug, g.slug, now(), pid).run();
+  return { status: 200, ok: true, pending: true };
+}
+
+// /api/hackathons (propose), /api/hackathons/<slug>/vote and /api/hackathons/<slug>/enter.
+export async function hackathonPlayerApi(req, DB, path) {
   const res = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  const m = path.match(/^\/api\/hackathons(?:\/([a-z0-9-]{1,32})\/(vote|enter))?$/);
+  if (!m) return res({ error: 'Not found.' }, 404);
   if (req.method !== 'POST') return res({ error: 'Not allowed.' }, 405);
   // Browsers only send JSON cross-site after a CORS preflight we never grant, so this blocks CSRF.
   if (!(req.headers.get('content-type') || '').includes('application/json')) return res({ error: 'Send JSON.' }, 415);
   const pid = await sessionPlayer(DB, req);
   if (!pid) return res({ error: 'Sign in first.', signin: true }, 401);
-  const { status, ...r } = await castVote(DB, pid, slug, await req.json().catch(() => ({})));
+  const body = await req.json().catch(() => ({}));
+  const { status, ...r } = !m[1] ? await proposeHackathon(DB, pid, body) : m[2] === 'vote' ? await castVote(DB, pid, m[1], body) : await enterGame(DB, pid, m[1], body);
   return res(r, status);
 }
 
@@ -152,7 +211,7 @@ const hackForm = (h, games, chosen, jury, t, title) => {
   const isNew = !h;
   h = h || {};
   const score = slug => ['judge', 'audience'].map(k => { const r = t[k].find(x => x.game === slug); const rank = t[k].indexOf(r) + 1; return r ? `${k === 'judge' ? 'Judges' : 'Audience'} #${rank} (${r.avg.toFixed(2)}★, ${r.votes})` : ''; }).filter(Boolean).join(' · ') || 'no votes';
-  return `<details class="panel adm hk-form"${isNew ? ' open' : ''} data-hk="${esc(h.slug || '')}"><summary><b>${isNew ? 'New hackathon' : esc(h.title)}</b>${isNew ? '' : ` <span class="muted">/hackathon/${esc(h.slug)}</span> ${h.published ? `<span class="st st-live">${phase(h) === 'voting' ? 'Voting' : phase(h) === 'closed' ? 'Closed' : 'Upcoming'}</span>` : '<span class="st">Not published</span>'}`}</summary>
+  return `<details class="panel adm hk-form"${isNew ? ' open' : ''} data-hk="${esc(h.slug || '')}"><summary><b>${isNew ? 'New hackathon' : esc(h.title)}</b>${isNew ? '' : ` <span class="muted">/hackathon/${esc(h.slug)}</span> ${h.published ? `<span class="st st-live">${phase(h) === 'voting' ? 'Voting' : phase(h) === 'closed' ? 'Closed' : 'Upcoming'}</span>` : h.review === 'pending' ? '<span class="st st-pending">Waiting for review</span>' : h.review === 'rejected' ? '<span class="st st-rejected">Not approved</span>' : '<span class="st">Not published</span>'}`}</summary>
 <form class="form gf">
 <label>Title<input name="title" required maxlength="80" value="${esc(h.title || '')}" placeholder="Like Winter Jam 2026"></label>
 ${isNew ? '<label>Link name (rookiegamers.com/hackathon/...)<input name="slug" required pattern="[a-z0-9][a-z0-9-]{0,30}[a-z0-9]?" placeholder="winter-jam-2026"></label>' : ''}
@@ -184,12 +243,27 @@ export async function adminHackathonsSection(DB, games) {
     t.notes = notes; t.entries = ents;
     return hackForm(h, games, new Set(ents.map(g => g.slug)), jury, t, title);
   }));
-  return `<style>.hk-form input[type=datetime-local]{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--text);font:15px system-ui,sans-serif;color-scheme:dark}.hk-games{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:4px 12px;width:100%}</style><h2>Hackathons</h2><p class="muted">Set up a hackathon, tick its games and pick judges. Judges and the audience vote separately; results go public on <a href="/hackathons" target="_blank">/hackathons</a> when voting closes.</p>
+  return `<style>.hk-form input[type=datetime-local]{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--text);font:15px system-ui,sans-serif;color-scheme:dark}.hk-games{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:4px 12px;width:100%}</style><h2>Hackathons</h2><p class="muted">Set up a hackathon, tick its games and pick judges. Judges and the audience vote separately; results go public on <a href="/hackathons" target="_blank">/hackathons</a> when voting closes. Hackathons players pitch, and games developers enter, wait under Hackathon requests at the top of this page.</p>
 ${forms.join('')}${hackForm(null, games, new Set(), [], { judge: [], audience: [], notes: [], entries: [] }, title)}`;
 }
 
+// Hackathons players pitched and games developers entered, waiting for an admin (top of /admin).
+export async function adminHackathonQueue(DB) {
+  const [props, ents] = await Promise.all([
+    DB.prepare("SELECT h.*, p.name AS by_name FROM hackathons h LEFT JOIN players p ON p.id = h.submitted_by WHERE h.review = 'pending' ORDER BY h.created_at").all().then(r => r.results),
+    DB.prepare("SELECT e.hackathon, e.game, e.added_at, g.title, g.live, g.kind, g.url, h.title AS htitle, p.name AS by_name FROM hackathon_entries e JOIN games g ON g.slug = e.game JOIN hackathons h ON h.slug = e.hackathon LEFT JOIN players p ON p.id = e.submitted_by WHERE e.status = 'pending' ORDER BY e.added_at").all().then(r => r.results)]);
+  const day = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'not set';
+  return `<h2>Hackathon requests</h2>${props.length || ents.length ? '' : '<p class="muted">Nothing waiting. Hackathons players pitch, and games developers enter, show up here.</p>'}
+${props.map(h => `<div class="panel q hk-q" data-hk="${esc(h.slug)}"><b>Hackathon: ${esc(h.title)}</b> <span class="muted">pitched by ${esc(h.by_name || 'a player')} · voting ${h.vote_open ? `${esc(day(h.vote_open))} to ` : 'until '}${esc(day(h.vote_close))}${h.prize ? ` · prize: ${esc(h.prize)}` : ''}</span>
+<p style="white-space:pre-line">${esc(h.blurb)}</p><div class="acts"><button class="btn" type="button" data-review="approved">Approve and publish</button><a class="btn ghost" href="/hackathon/${esc(h.slug)}" target="_blank">View</a><input placeholder="Why it isn't approved (they see this)" aria-label="Reason"><button class="btn ghost" type="button" data-review="rejected">Reject</button><span class="msg"></span></div></div>`).join('')}
+${ents.map(e => `<div class="panel q hk-eq" data-hk="${esc(e.hackathon)}" data-game="${esc(e.game)}"><b>Entry: ${esc(e.title)}</b> <span class="muted">into ${esc(e.htitle)} · by ${esc(e.by_name || 'a developer')}${e.live ? '' : ' · not published'}</span>
+<div class="acts">${e.live ? `<a class="btn ghost" href="/play/${esc(e.game)}" target="_blank">Play it</a>` : e.kind === 'linked' && /^https:\/\//.test(e.url || '') ? `<a class="btn ghost" href="${esc(e.url)}" target="_blank" rel="noopener">Play it</a>` : '<span class="muted small">Uploaded build: playable here once approved</span>'}<button class="btn" type="button" data-review="approved">Approve</button><button class="btn ghost" type="button" data-review="rejected">Reject</button><span class="msg"></span></div></div>`).join('')}`;
+}
+
 // Needs helpersJS (api, say) first. Dates are typed in the admin's own time zone.
-export const HACK_ADMIN_JS = `document.querySelectorAll('.hk-form').forEach(d=>{const slug=d.dataset.hk,f=d.querySelector('form'),msg=f.querySelector('.msg');
+export const HACK_ADMIN_JS = `document.querySelectorAll('.hk-q,.hk-eq').forEach(q=>q.querySelectorAll('[data-review]').forEach(b=>b.onclick=async()=>{const m=q.querySelector('.msg'),st=b.dataset.review,i=q.querySelector('input');say(m,'Working...');
+ try{await api('POST','/hackathons/'+q.dataset.hk+(q.dataset.game?'/entries/'+q.dataset.game:'/review'),{status:st,note:i?i.value:''});location.reload()}catch(err){say(m,err.message,1)}}));
+document.querySelectorAll('.hk-form').forEach(d=>{const slug=d.dataset.hk,f=d.querySelector('form'),msg=f.querySelector('.msg');
  const pad=n=>String(n).padStart(2,'0'),loc=ms=>{const t=new Date(+ms);return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate())+'T'+pad(t.getHours())+':'+pad(t.getMinutes())};
  f.querySelectorAll('[data-ms]').forEach(i=>{if(i.dataset.ms)i.value=loc(i.dataset.ms)});
  const ms=v=>v?new Date(v).getTime():null;

@@ -1828,12 +1828,13 @@ function headCanvas(type) {
 function propSet(type) {
   srand(6600 + Object.keys(BRAINS).indexOf(type));
   const out = [];
-  const P_ = (w, h, K, draw, rx, ry, z = -150, glow) => { const { c, x } = mk(w * K, h * K); draw(x, K, c.width, c.height); out.push({ c, x: rx, y: ry, w, h, z, glow }); };
-  const nightstand = (col = '#5a4030') => P_(90, 100, 1.2, (x, K, w, h) => { paint(x, rect(4, 10, w - 8, h - 10, 1), H(col), { d: .2, ink: 2.4, lt: [10, 6] }); paint(x, rect(14, 30, w - 28, 24, .6), H(col), { d: .3, ink: 1.6 }); dab(x, w / 2, 42, 3, '#e8c86a'); }, 352, 0, -170);
-  const desk = () => P_(220, 110, 1.2, (x, K, w, h) => { paint(x, rect(0, 0, w, 16 * K, 1), H('#4a3a3a'), { d: .2, ink: 2.4, lt: [10, 0] }); for (const lx of [10, w - 22]) paint(x, rect(lx, 14 * K, 12, h - 14 * K, .4), H('#3a2a2a'), { d: .3, ink: 1.6 }); }, -250, 0, -175);
+  const P_ = (w, h, K, draw, rx, ry, z = -150, glow) => { const { c, x } = mk(w * K, h * K); draw(x, K, c.width, c.height); const e = { c, x: rx, y: ry, w, h, z, glow }; out.push(e); return e; };
+  const SUP = e => (e.sup = true, e);
+  const nightstand = (col = '#5a4030') => SUP(P_(90, 100, 1.2, (x, K, w, h) => { paint(x, rect(4, 10, w - 8, h - 10, 1), H(col), { d: .2, ink: 2.4, lt: [10, 6] }); paint(x, rect(14, 30, w - 28, 24, .6), H(col), { d: .3, ink: 1.6 }); dab(x, w / 2, 42, 3, '#e8c86a'); }, 352, 0, -170));
+  const desk = () => SUP(P_(220, 110, 1.2, (x, K, w, h) => { paint(x, rect(0, 0, w, 16 * K, 1), H('#4a3a3a'), { d: .2, ink: 2.4, lt: [10, 0] }); for (const lx of [10, w - 22]) paint(x, rect(lx, 14 * K, 12, h - 14 * K, .4), H('#3a2a2a'), { d: .3, ink: 1.6 }); }, -250, 0, -175));
   const monitor = (txt, col, px, wide = 1) => P_(110 * wide, 90, 1.4, (x, K, w, h) => { paint(x, rect(4, 4, w - 8, h * .72, .6), H('#1a1a22'), { d: .3, ink: 2.4 }); x.fillStyle = col; x.fillRect(12, 12, w - 24, h * .72 - 16); txt(x, w, h); paint(x, rect(w / 2 - 8, h * .74, 16, h * .16, .4), H('#2a2a32'), { d: .4, ink: 1.6 }); paint(x, rect(w / 2 - 30, h * .88, 60, 8, .4), H('#2a2a32'), { d: .4, ink: 1.6 }); }, px, 108, -165, 1);
   const tv = (px, py) => P_(120, 100, 1.4, (x, K, w, h) => { paint(x, rect(4, 10, w - 8, h - 24, 1), H('#5a4a3a'), { d: .3, ink: 2.4 }); x.fillStyle = '#cfe0ff'; P(x, blobPts(w * .44, h * .5, w * .32, h * .3, .04, 16)); x.fill(); inkLine(x, blobPts(w * .44, h * .5, w * .32, h * .3, .04, 16), 2.2); line(x, [[w * .4, 10], [w * .25, -10 + 12]], 2); line(x, [[w * .5, 10], [w * .7, 2]], 2); for (const k of [.84, .9]) dab(x, w * k, h * .4, 4, '#2a2a2a'); }, px, py, -165, 1);
-  const dresser = (px) => P_(170, 110, 1.2, (x, K, w, h) => { paint(x, rect(0, 6, w, h - 6, 1), H('#6a4a3a'), { d: .2, ink: 2.4, lt: [10, 4] }); for (let r = 0; r < 3; r++) { inkLine(x, rect(10, 18 + r * 30 * K * .8, w - 20, 26 * K * .8, .6), 1.6, .7); dab(x, w / 2, 30 + r * 30 * K * .8, 3, '#e8c86a'); } }, px, 0, -175);
+  const dresser = (px) => SUP(P_(170, 110, 1.2, (x, K, w, h) => { paint(x, rect(0, 6, w, h - 6, 1), H('#6a4a3a'), { d: .2, ink: 2.4, lt: [10, 4] }); for (let r = 0; r < 3; r++) { inkLine(x, rect(10, 18 + r * 30 * K * .8, w - 20, 26 * K * .8, .6), 1.6, .7); dab(x, w / 2, 30 + r * 30 * K * .8, 3, '#e8c86a'); } }, px, 0, -175));
   const phone = (col) => P_(24, 40, 2, (x, K, w, h) => { paint(x, rect(2, 2, w - 4, h - 4, .4), H('#1a1a22'), { d: .5, ink: 2 }); x.fillStyle = col; x.fillRect(7, 8, w - 14, h - 16); }, 196, 112, -60, 1);
   const lamp = () => { nightstand(); P_(90, 110, 1.4, (x, K, w, h) => { paint(x, rect(w / 2 - 14, h - 14, 28, 12, .4), H('#3a3030'), { d: .4, ink: 1.8 }); line(x, [[w / 2, h - 12], [w / 2 + 2, h * .45]], 4, '#3a3030'); paint(x, polyPts([[w * .18, h * .48], [w * .3, h * .08], [w * .7, h * .08], [w * .82, h * .48]], .6), H('#f0d8a0'), { d: .4, dir: -1.57, ink: 2.4, lt: [0, 0], shade: .1 }); }, 350, 92, -168); };
   const books = (bx, n, z = -100) => P_(70, 20 * n + 10, 1.3, (x, K, w, h) => { for (let k = 0; k < n; k++) { const bw = R(44, 66) * K * .8; paint(x, rect((w - bw) / 2 + R(-6, 6), h - (k + 1) * 20 * K * .78, bw, 18 * K * .78, .6), H(pick(['#8e2d33', '#2d5a4e', '#2f4a7a', '#c8a060', '#5a3060', '#e0d0b0'])), { d: .4, dir: 0, ink: 1.8, lt: [8, 0] }); } }, bx, 0, z);
@@ -1871,6 +1872,16 @@ function propSet(type) {
   if (type === 'salesman') { laptop('CLOSE IT', '#c8ffe8', '#1a6a4a'); wallNote('ALWAYS\nBE\nCLOSING', -40, 330, '#efe3c8', 100, 80, .02); wallNote('quota\n112%', -360, 300, '#4ae0a0', 70, 56); nightstand('#4a3a2a'); P_(60, 50, 1.4, (x, K, w, h) => { paint(x, rect(4, 8, w - 8, h - 12, .6), H('#f4f0e0'), { d: .4, ink: 2 }); for (let k = 0; k < 4; k++) inkSeg(x, 10, 16 + k * 7, w - 12 - (k === 3 ? 20 : 0), 16 + k * 7, .8, '#17121d', .5); hand(x, 'SIGN', w / 2, h - 10, 8, '#c82a2a'); }, 352, 90, -150); }
   if (type === 'lawyer') { laptop('billable', '#f4ecd8', '#6a4a2a'); books(-120, 6); wallNote('OBJECTION', -40, 330, '#efe3c8', 110, 50, .02); P_(90, 110, 1.3, (x, K, w, h) => { paint(x, rect(w / 2 - 4, 20, 8, h - 34, .4), H('#c8a060'), { d: .4, ink: 1.8 }); line(x, [[10, 24], [w - 10, 24]], 4, '#c8a060'); for (const sx of [16, w - 16]) { line(x, [[sx, 24], [sx - 10, h * .5], [sx + 10, h * .5], [sx, 24]], 1.4, '#8a6a30'); paint(x, polyPts([[sx - 14, h * .5], [sx + 14, h * .5], [sx + 9, h * .58], [sx - 9, h * .58]], .3), H('#c8a060'), { d: .4, ink: 1.6 }); } paint(x, rect(w / 2 - 22, h - 14, 44, 12, .4), H('#5a3a2a'), { d: .4, ink: 1.8 }); }, 352, 90, -150); nightstand('#3a2a2a'); }
   if (type === 'podcast') { desk(); P_(70, 120, 1.3, (x, K, w, h) => { line(x, [[w / 2, h], [w / 2, h * .45]], 4, '#2a2a32'); line(x, [[w / 2 - 22, h - 3], [w / 2 + 22, h - 3]], 4, '#2a2a32'); paint(x, blobPts(w / 2, h * .3, 15, 26, .05, 14), H('#3a3a44'), { d: .3, ink: 2.4, tex: (x, b) => { for (let k = b[1] + 6; k < b[3]; k += 6) inkSeg(x, b[0] + 4, k, b[2] - 4, k, 1, 'rgba(255,255,255,.3)'); } }); }, -250, 108, -165); wallNote('EP 412:\nTHE\nGRINDSET', -360, 320, '#ff8a3a', 100, 76, .03); wallNote('just\nasking\nquestions', -150, 340, '#efe3c8', 90, 66, .05); }
+  // set things down: anything hovering near a table, desk or dresser top is snapped onto it (by its real pixels) and drawn just in front of it
+  const rows = c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let f = -1, l = -1; for (let yy = 0; yy < c.height; yy++) { let hit = false; for (let xx = 0; xx < c.width; xx += 2) if (d[(yy * c.width + xx) * 4 + 3] > 60) { hit = true; break; } if (hit) { if (f < 0) f = yy; l = yy; } } return [f, l]; };
+  for (const sp of out.filter(e => e.sup)) {
+    const [sf] = rows(sp.c), top = sp.y + sp.h - sf * sp.h / sp.c.height, x0 = sp.x - sp.w / 2, x1 = sp.x + sp.w / 2;
+    for (const e of out) {
+      if (e.sup || e.z > -100 || e.z < -200 || e.x < x0 || e.x > x1 || Math.abs(e.y - top) > 34) continue;
+      const [, el] = rows(e.c); e.y = top - (e.c.height - 1 - el) * e.h / e.c.height - 1.5; e.z = sp.z + 1;
+    }
+  }
+  out.sort((a, b) => a.z - b.z);
   return out;
 }
 
@@ -2280,6 +2291,7 @@ const TRACK_B64 = 'SUQzBAAAAAleblRJVDIAAAAWAAADTWlkbmlnaHQgU25hY2sgSGVpc3QAVFBFM
 const AU = (() => {
   let ctx = null, master, music, sfx, noise, sn, snG, snSaw, snSawG, sched = null;
   let track = null, trackG = null; const TRACK_K = 2.6;
+  let amb = null, ambLP = null, windBP = null, windG = null, cricketNext = 0, carNext = 0, dogNext = 0, ambIn = -1, ambDawn = 0;
   let muted = false; try { muted = localStorage.getItem('msr_mute') === '1'; } catch (e) { }
   let mbStep = 0, mbNext = 0, musicLvl = .22, earUntil = 0, earNext = 0;
   const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
@@ -2311,6 +2323,12 @@ const AU = (() => {
     trackG = ctx.createGain(); trackG.gain.value = musicLvl * TRACK_K; trackG.connect(master);
     try { if (typeof TRACK_B64 === 'string' && !/[?&]track=0/.test(location.search)) { const bin = atob(TRACK_B64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
       ctx.decodeAudioData(u8.buffer).then(buf => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.connect(trackG); s.start(); track = s; }).catch(() => { }); } } catch (e) { }
+    // night-street ambience: traffic hum, wind, crickets, the odd passing car and a dog a few blocks over
+    amb = ctx.createGain(); amb.gain.value = 0; ambLP = ctx.createBiquadFilter(); ambLP.type = 'lowpass'; ambLP.frequency.value = 12000; amb.connect(ambLP); ambLP.connect(master);
+    { const hum = ctx.createBufferSource(); hum.buffer = noise; hum.loop = true; hum.playbackRate.value = .5; const hl = ctx.createBiquadFilter(); hl.type = 'lowpass'; hl.frequency.value = 160; const hg = ctx.createGain(); hg.gain.value = .22;
+      const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = .07; lg.gain.value = .07; lfo.connect(lg); lg.connect(hg.gain); lfo.start(); hum.connect(hl); hl.connect(hg); hg.connect(amb); hum.start(); }
+    { const w = ctx.createBufferSource(); w.buffer = noise; w.loop = true; w.playbackRate.value = .8; windBP = ctx.createBiquadFilter(); windBP.type = 'bandpass'; windBP.frequency.value = 420; windBP.Q.value = .8; windG = ctx.createGain(); windG.gain.value = .02; w.connect(windBP); windBP.connect(windG); windG.connect(amb); w.start(); }
+    cricketNext = ctx.currentTime + .5; carNext = ctx.currentTime + 6 + Math.random() * 8; dogNext = ctx.currentTime + 18 + Math.random() * 20;
     sched = setInterval(schedule, 50);
   }
   function env(g, t, a, peak, dec) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dec); }
@@ -2322,9 +2340,39 @@ const AU = (() => {
       env(g, t, .004, .3 * amp * vel, dec * dk); o.connect(g); g.connect(dest); o.start(t); o.stop(t + dec * dk + .05);
     }
   }
+  function pan(v) { if (!ctx.createStereoPanner) return null; const p = ctx.createStereoPanner(); p.pan.value = v; p.connect(amb); return p; }
+  function ambient(now) {
+    // wind gusts wander
+    windBP.frequency.setTargetAtTime(300 + Math.random() * 500, now, 1.5); windG.gain.setTargetAtTime(.012 + Math.random() * .03, now, 2);
+    // crickets: two of them, trading three-pulse chirps, quieter as dawn comes
+    while (cricketNext < now + .2) {
+      const t = cricketNext, side = Math.random() < .5 ? -.7 : .6, f = side < 0 ? 4300 : 4750, v = .035 * (1 - ambDawn * .9);
+      const dest = pan(side) || amb;
+      for (let i = 0; i < 3; i++) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.value = f; env(g, t + i * .055, .006, v, .035); o.connect(g); g.connect(dest); o.start(t + i * .055); o.stop(t + i * .055 + .06); }
+      cricketNext = t + .45 + Math.random() * .7;
+    }
+    // a car goes by out on the main road: engine swell and tyre hiss, panned across
+    if (now > carNext) {
+      const t = now + .05, dur = 4.5 + Math.random() * 2, dir = Math.random() < .5 ? 1 : -1, p = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true; const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(400, t); lp.frequency.linearRampToValueAtTime(1500, t + dur / 2); lp.frequency.linearRampToValueAtTime(350, t + dur);
+      const g = ctx.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.09, t + dur / 2); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      const eng = ctx.createOscillator(); eng.type = 'sawtooth'; eng.frequency.setValueAtTime(78, t); eng.frequency.linearRampToValueAtTime(74, t + dur / 2); eng.frequency.linearRampToValueAtTime(58, t + dur); const el = ctx.createBiquadFilter(); el.type = 'lowpass'; el.frequency.value = 220; const eg = ctx.createGain(); eg.gain.value = .25;
+      src.connect(lp); lp.connect(g); eng.connect(el); el.connect(eg); eg.connect(g);
+      if (p) { p.pan.setValueAtTime(-.9 * dir, t); p.pan.linearRampToValueAtTime(.9 * dir, t + dur); g.connect(p); p.connect(amb); } else g.connect(amb);
+      src.start(t); src.stop(t + dur + .1); eng.start(t); eng.stop(t + dur + .1);
+      carNext = now + 14 + Math.random() * 22;
+    }
+    // a dog a few blocks over
+    if (now > dogNext) {
+      const t = now + .05, n = 1 + (Math.random() * 3 | 0), dest = pan(Math.random() * 1.6 - .8) || amb;
+      for (let i = 0; i < n; i++) { const tt = t + i * (.22 + Math.random() * .1); burst(tt, .07, 650, 2.5, .07, 'bandpass', dest); osc('square', 300, 210, tt, .07, .02, dest); }
+      dogNext = now + 25 + Math.random() * 35;
+    }
+  }
   function schedule() {
     if (!ctx) return;
     const now = ctx.currentTime, step = .4;
+    if (amb) ambient(now);
     while (mbNext < now + .25) {
       const m = MEL[mbStep % MEL.length];
       if (m && !track) tine(mtof(m), mbNext, .9);
@@ -2353,6 +2401,8 @@ const AU = (() => {
     get muted() { return muted; },
     toggleMute() { muted = !muted; try { localStorage.setItem('msr_mute', muted ? '1' : '0'); } catch (e) { } if (ctx) master.gain.setTargetAtTime(muted ? 0 : .85, ctx.currentTime, .05); return muted; },
     setMusic(l) { musicLvl = l; if (ctx) { music.gain.setTargetAtTime(l, ctx.currentTime, .4); trackG.gain.setTargetAtTime(l * TRACK_K, ctx.currentTime, .6); } },
+    ambience(inside, dawn = 0) { if (!amb) return; ambDawn = dawn; const k = inside ? 1 : 0; if (k === ambIn) return; ambIn = k; const t = ctx.currentTime;
+      amb.gain.setTargetAtTime(inside ? .35 : 1, t, .5); ambLP.frequency.setTargetAtTime(inside ? 650 : 12000, t, .3); },
     snore(level, phase) {
       if (!ctx) return; const t = ctx.currentTime;
       const inh = phase < .45 ? Math.sin(phase / .45 * Math.PI) : 0, exh = phase >= .5 ? Math.pow(Math.sin((phase - .5) / .5 * Math.PI), 1.5) : 0;
@@ -3107,6 +3157,7 @@ function loop(now) {
   pollPad();
   const raw = Math.max(.001, (now - last) / 1000), dt = Math.min(.05, raw); last = now; G.raw = raw; G.t += dt;
   try { update(dt); } catch (e) { console.error(e); }
+  if (AU.on) AU.ambience(G.mode === 'room' || G.mode === 'enter', G.dawnMax ? 1 - G.dawnT / G.dawnMax : 0);
   try { draw(dt); } catch (e) { console.error(e); }
   if (G.mode === 'street' || G.mode === 'room') updHUD();
   KEY.hit.clear(); KEY.any = false;

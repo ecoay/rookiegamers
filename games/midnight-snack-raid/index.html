@@ -1876,6 +1876,9 @@ void main(){
   float a = tex.a*uAlpha;
   if(a < 0.004) discard;
   vec3 alb = tex.rgb*uTint;
+  if(uGP > 3.5){ gl_FragColor = vec4(0.0, 0.0, 1.0, smoothstep(0.25, 0.6, a)); return; }
+  if(uGP > 2.5){ gl_FragColor = vec4(1.0, 0.0, 0.0, smoothstep(0.25, 0.6, a)); return; }
+  if(uGP > 1.5){ gl_FragColor = vec4(0.0, 1.0, 0.0, a); return; }
   if(uGP > 0.5){ gl_FragColor = vec4(alb*uGlow, a); return; }
   if(uLit < 0.01){ vec2 fq = gl_FragCoord.xy / uPix; float gq = hs(fq)*0.5 + vnoise(fq*vec2(0.9,0.22))*0.5; gl_FragColor = vec4(alb*(1.0 - (gq - 0.5)*0.08) + alb*uEmis, a); return; }
   vec3 L = uAmb;
@@ -1915,7 +1918,7 @@ void main(){
   gl_FragColor = vec4(s, 1.0);
 }`;
 const FS_POST = `
-uniform sampler2D tS; uniform sampler2D tG; uniform sampler2D tB; uniform sampler2D tP;
+uniform sampler2D tS; uniform sampler2D tG; uniform sampler2D tB; uniform sampler2D tP; uniform sampler2D tH; uniform float uShadK; uniform sampler2D tM2;
 uniform vec2 uRes; uniform float uTime; uniform float uBloom; uniform float uVig; uniform float uGrain; uniform float uCA;
 uniform float uJunk; uniform float uGold; uniform float uFade; uniform vec3 uFadeCol; uniform float uAspect; uniform float uPaper; uniform float uDawn;
 varying vec2 vUv;
@@ -1925,6 +1928,7 @@ void main(){
   float r = length(c*vec2(uAspect, 1.0)) / (0.5*sqrt(uAspect*uAspect + 1.0));
   vec2 off = c*uCA*r*r*0.014;
   vec3 col = vec3(texture2D(tS, uv + off).r, texture2D(tS, uv).g, texture2D(tS, uv - off).b);
+  vec4 sh = texture2D(tH, uv); col *= 1.0 - sh.r*uShadK; col += sh.gba*uShadK;
   col += texture2D(tG, uv).rgb*0.28 + texture2D(tB, uv).rgb*uBloom;
   float lum = dot(col, vec3(0.3, 0.59, 0.11));
   float edge = smoothstep(1.05 - uJunk*1.3, 1.05 - uJunk*1.3 + 0.4, r);
@@ -1936,9 +1940,44 @@ void main(){
   col *= mix(1.0, 1.0 - smoothstep(0.42, 1.08, r)*0.78, uVig);
   col += (hs(uv*uRes + fract(uTime*13.7)*91.0) - 0.5)*uGrain;
   col = mix(col, uFadeCol, uFade);
+  if(uShadK > 1.5) col = vec3(sh.r, sh.g*3.0, texture2D(tM2, uv).r*0.5 + texture2D(tM2, uv).g*0.25);
   gl_FragColor = vec4(col, 1.0);
 }`;
 
+
+// screen-space cast shadows: every lit receiver pixel marches toward each light through the occluder
+// mask; anything standing in between (zombie, guards, dogs, rails, ladders, chimneys, lamp posts) darkens it.
+// Flashlights also get volumetric haze with the same occluders cutting dark gaps through the beam.
+const FS_SHAD = `
+uniform sampler2D tM; uniform float uSB[4]; uniform vec4 uSL[4]; uniform vec4 uSD[4]; uniform vec3 uSC[4]; uniform int uSN; uniform float uAsp; uniform vec2 uMoon; uniform float uMoonK; uniform float uTime;
+varying vec2 vUv;
+${GLSL_COMMON}
+void main(){
+  vec2 m0 = texture2D(tM, vUv).rg; float recv = m0.g; vec4 mm = texture2D(tM, vUv); m0 = mm.rb;
+  vec2 P = vec2(vUv.x*uAsp, vUv.y);
+  float j = hs(vUv*913.0 + fract(uTime*7.0)*37.0);
+  float dark = 0.0; vec3 haze = vec3(0.0);
+  for(int i = 0; i < 4; i++){
+    if(i >= uSN) break;
+    vec2 L = vec2(uSL[i].x*uAsp, uSL[i].y); vec2 d = L - P; float dist = length(d);
+    float att = clamp(1.0 - dist/uSL[i].z, 0.0, 1.0); att *= att; att *= uSL[i].w;
+    if(uSD[i].z > -1.5){ float cs = dot(normalize(-d + vec2(1e-5)), uSD[i].xy); att *= smoothstep(uSD[i].z - 0.14, uSD[i].z + 0.05, cs); }
+    if(att < 0.004) continue;
+    float span = max(dist - uSD[i].w, 0.0); float occ = 0.0;
+    for(int k = 0; k < 22; k++){
+      float t = (float(k) + j)/22.0; if(t*dist > span) break;
+      vec2 q = P + d*t; vec4 mq = texture2D(tM, vec2(q.x/uAsp, q.y)); float o = max(mq.r, mq.b*uSB[i]);
+      occ = max(occ, o*(1.0 - t*0.35));
+    }
+    dark += recv*occ*min(1.0, att*(uSD[i].z > -1.5 ? 2.2 : 1.5));
+    if(uSD[i].z > -1.5) haze += uSC[i]*min(att, 1.0)*(1.0 - occ)*(1.0 - max(m0.x, m0.y))*(0.14 + recv*0.5);
+  }
+  // moonlight: short soft march toward the moon, up and to the right
+  float mo = 0.0;
+  for(int k = 1; k <= 10; k++){ vec2 q = P + uMoon*((float(k) + j)/10.0); vec4 mq = texture2D(tM, vec2(q.x/uAsp, q.y)); mo = max(mo, max(mq.r, mq.b)*(1.0 - float(k)*0.05)); }
+  dark += recv*mo*uMoonK;
+  gl_FragColor = vec4(clamp(dark, 0.0, 0.86), haze);
+}`;
 
 const FS_PAINT = `
 uniform sampler2D tI; uniform vec2 uTex; uniform float uRad;
@@ -2025,15 +2064,17 @@ async function makeThree(host) {
   }
 
   // post-processing targets
-  let post = !flat, W = 1, Hh = 1, pr = 1, quality = 2;
+  let post = !flat, W = 1, Hh = 1, pr = 1, quality = Q.get('q') ? +Q.get('q') : 2;
   const RT = (w, h, ms) => new THREE.WebGLRenderTarget(w, h, { type: THREE.UnsignedByteType, samples: ms ? 4 : 0, depthBuffer: false });
-  let rtS, rtG, rtA, rtB, rtK;
+  let rtS, rtG, rtA, rtB, rtK, rtM, rtH;
   const paintM = new THREE.ShaderMaterial({ uniforms: { tI: { value: null }, uTex: { value: new THREE.Vector2() }, uRad: { value: 4 } }, vertexShader: VS_FS, fragmentShader: FS_PAINT, depthTest: false, depthWrite: false });
   const fsGeo = new THREE.PlaneGeometry(2, 2), fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const paperTex = texFor(paperCanvas(512, '#efe3c8', .7)); paperTex.wrapS = paperTex.wrapT = THREE.MirroredRepeatWrapping;
   const blurM = new THREE.ShaderMaterial({ uniforms: { tI: { value: null }, uDir: { value: new THREE.Vector2() }, uThr: { value: 0 } }, vertexShader: VS_FS, fragmentShader: FS_BLUR, depthTest: false, depthWrite: false });
   const postU = { tS: { value: null }, tG: { value: null }, tB: { value: null }, tP: { value: paperTex }, uRes: { value: new THREE.Vector2() }, uTime: { value: 0 }, uBloom: { value: 1.1 }, uVig: { value: 1 }, uGrain: { value: .045 }, uCA: { value: 1 },
-    uJunk: { value: 0 }, uGold: { value: 0 }, uFade: { value: 0 }, uFadeCol: { value: new THREE.Vector3(.03, .03, .05) }, uAspect: { value: 1 }, uPaper: { value: .22 }, uDawn: { value: 0 } };
+    uJunk: { value: 0 }, uGold: { value: 0 }, uFade: { value: 0 }, uFadeCol: { value: new THREE.Vector3(.03, .03, .05) }, uAspect: { value: 1 }, uPaper: { value: .22 }, uDawn: { value: 0 }, tH: { value: null }, uShadK: { value: 0 }, tM2: { value: null } };
+  const shadU = { tM: { value: null }, uSL: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uSD: { value: [0, 1, 2, 3].map(() => new THREE.Vector4()) }, uSC: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) }, uSN: { value: 0 }, uSB: { value: [0, 0, 0, 0] }, uAsp: { value: 1 }, uMoon: { value: new THREE.Vector2(.04, .05) }, uMoonK: { value: .5 }, uTime: { value: 0 } };
+  const shadM = new THREE.ShaderMaterial({ uniforms: shadU, vertexShader: VS_FS, fragmentShader: FS_SHAD, depthTest: false, depthWrite: false });
   const postM = new THREE.ShaderMaterial({ uniforms: postU, vertexShader: VS_FS, fragmentShader: FS_POST, depthTest: false, depthWrite: false });
   const fsScene = new THREE.Scene(); const fsQuad = new THREE.Mesh(fsGeo, postM); fsQuad.frustumCulled = false; fsScene.add(fsQuad);
   function fsPass(mat, target) { fsQuad.material = mat; renderer.setRenderTarget(target); renderer.render(fsScene, fsCam); }
@@ -2043,8 +2084,8 @@ async function makeThree(host) {
     pr = Math.min(devicePixelRatio || 1, quality >= 2 ? 2 : quality === 1 ? 1.35 : 1);
     renderer.setPixelRatio(pr); renderer.setSize(W, Hh, false);
     const pw = Math.round(W * pr), ph = Math.round(Hh * pr);
-    for (const r of [rtS, rtG, rtA, rtB, rtK]) if (r) r.dispose();
-    rtS = RT(pw, ph, true); rtG = RT(pw >> 1, ph >> 1); rtA = RT(pw >> 2, ph >> 2); rtB = RT(pw >> 2, ph >> 2); rtK = RT(pw, ph, false);
+    for (const r of [rtS, rtG, rtA, rtB, rtK, rtM, rtH]) if (r) r.dispose();
+    rtS = RT(pw, ph, true); rtG = RT(pw >> 1, ph >> 1); rtA = RT(pw >> 2, ph >> 2); rtB = RT(pw >> 2, ph >> 2); rtK = RT(pw, ph, false); rtM = RT(pw >> 1, ph >> 1); rtH = RT(pw >> 1, ph >> 1);
     postU.uRes.value.set(pw, ph); postU.uAspect.value = W / Hh; SU.uPix.value = pr;
   }
   resize();
@@ -2052,7 +2093,7 @@ async function makeThree(host) {
   // frame-time watcher: step quality down if the laptop is struggling
   let ftAcc = 0, ftN = 0, lowFor = 0;
   function watch(dt) {
-    ftAcc += dt; ftN++;
+    if (Q.get('q')) return; ftAcc += dt; ftN++;
     if (ftN >= 40) { const avg = ftAcc / ftN; ftAcc = 0; ftN = 0; if (avg > 1 / 42) { lowFor++; if (lowFor >= 2 && quality > 0) { quality--; lowFor = 0; resize(); note('Graphics: quality ' + quality); } } else lowFor = 0; }
   }
 
@@ -2081,6 +2122,7 @@ async function makeThree(host) {
       m.rotation.set(s.rx, s.ry, s.rot);
       m.scale.set(s.w * s.sx * (s.flip ? -1 : 1), s.h * s.sy, 1);
       m.renderOrder = s.z;
+      m.layers.mask = 1 | (s.glow ? 2 : 0) | (s.occ === 1 ? 4 : 0) | (s.recv ? 8 : 0) | (s.occ === 2 ? 16 : 0);
       const mat = m.material;
       if (s._tex !== s.tex) { s._tex = s.tex; if (mat.uniforms) mat.uniforms.map.value = texFor(s.tex); else { mat.map = texFor(s.tex); mat.needsUpdate = true; } }
       if (mat.uniforms) {
@@ -2097,6 +2139,31 @@ async function makeThree(host) {
       if (post) {
         cam.layers.set(0); renderer.setRenderTarget(rtS); renderer.clear(); renderer.render(scene, cam);
         cam.layers.set(1); SU.uGP.value = 1; renderer.setClearColor(0x000000, 1); renderer.setRenderTarget(rtG); renderer.clear(); renderer.render(scene, cam); SU.uGP.value = 0; renderer.setClearColor(0x06070c, 1);
+        const shOn = v.mode === 'street' && Q.get('shadows') !== '0';
+        postU.uShadK.value = shOn ? (Q.get('shdbg') ? 2 : 1) : 0;
+        if (shOn) {
+          renderer.setClearColor(0x000000, 0); renderer.setRenderTarget(rtM); renderer.clear();
+          renderer.autoClear = false;
+          cam.layers.set(3); SU.uGP.value = 2; renderer.render(scene, cam);
+          cam.layers.set(4); SU.uGP.value = 4; renderer.render(scene, cam);
+          cam.layers.set(2); SU.uGP.value = 3; renderer.render(scene, cam);
+          renderer.autoClear = true; SU.uGP.value = 0; renderer.setClearColor(0x06070c, 1);
+          const vwz = vw / (v.zoom || 1), vhz = vh / (v.zoom || 1), asp = W / Hh, ls = [];
+          for (const l of v.lights) {
+            if (l.d === 0) continue;
+            const u = (l.x - tx) / vwz + .5, w = (l.y - ty) / vhz + .5, r = l.r / vhz;
+            if (u < -r / asp || u > 1 + r / asp || w < -r || w > 1 + r) continue;
+            ls.push({ u, w, r: r * 1.15, i: Math.min(1.4, l.i * (l.fl ? .9 : .7)), l });
+          }
+          ls.sort((a, b) => (b.l.fl ? 2 : 0) + b.i - (a.l.fl ? 2 : 0) - a.i);
+          const n = Math.min(4, ls.length); shadU.uSN.value = n;
+          for (let i = 0; i < n; i++) { const o = ls[i], l = o.l, dl = Math.hypot(l.dx || 0, l.dy || 0) || 1;
+            shadU.uSL.value[i].set(o.u, o.w, o.r, o.i);
+            shadU.uSD.value[i].set(l.fl ? l.dx / dl : 0, l.fl ? l.dy / dl : 0, l.fl ? l.cut : -2, (l.fl ? 26 : 34) / vhz);
+            shadU.uSC.value[i].set(l.col[0], l.col[1], l.col[2]); shadU.uSB.value[i] = l.fl ? 1 : 0; }
+          shadU.tM.value = rtM.texture; shadU.uAsp.value = asp; shadU.uTime.value = t; shadU.uMoonK.value = v.moonK ?? .5;
+          fsPass(shadM, rtH); postU.tH.value = rtH.texture; postU.tM2.value = rtM.texture;
+        } else postU.tH.value = postU.tM2.value = rtG.texture;
         cam.layers.set(0);
         const iters = quality >= 1 ? 2 : 1; let src = rtG;
         for (let i = 0; i < iters; i++) {
@@ -2116,7 +2183,7 @@ async function makeThree(host) {
     } catch (e) { console.warn('[msr] render error, going flat', e); goFlat(); }
     if (shaderFail && !flat) goFlat();
   }
-  return { kind: 'three', render, resize, get flat() { return flat; }, get quality() { return quality; } };
+  return { kind: 'three', render, resize, get flat() { return flat; }, get quality() { return quality; }, get shadows() { return post && !flat && Q.get('shadows') !== '0'; } };
 }
 
 function make2D(host) {
@@ -2371,36 +2438,36 @@ function buildStreet() {
   S.fog.push(spr({ tex: ART.fog[0], x: layerX(.28), y: -150, w: 3600, h: 200, par: .28, parY: .28, z: 15, lit: 0, alpha: .7 }));
   spr({ tex: ART.mid, x: layerX(.42), y: -140, w: 4700, h: 420, par: .42, parY: .42, z: 20, lit: 0, tint: [.85, .9, 1.05] });
   S.fog.push(spr({ tex: ART.fog[1], x: layerX(.6), y: -200, w: 4200, h: 220, par: .6, parY: .6, z: 25, lit: 0, alpha: .55 }));
-  for (let k = 0; k * 1024 < WORLD_W + 1024; k++) spr({ tex: ART.ground[k % 2], x: k * 1024 + 512, y: -170, w: 1024, h: 170, z: 26 });
+  for (let k = 0; k * 1024 < WORLD_W + 1024; k++) spr({ tex: ART.ground[k % 2], recv: 1, x: k * 1024 + 512, y: -170, w: 1024, h: 170, z: 26 });
   // houses with their windows, ladders, chimneys and alleys
   for (let i = 0; i < NH; i++) {
     const x0 = houseX(i), st = HOUSE_STYLE[i];
     const h = { i, x0, doorX: x0 + DOOR_OFF, winX: x0 + WIN_OFF, ladder: (i % 2 === 0 || i === NH - 1) ? (st.ladderLeft ? x0 + 24 : x0 + HW - 24) : null, chimX: st.ladderLeft ? x0 + HW - 70 : x0 + 70, num: st.num, seed: R(0, 10) };
     if (i === NH - 1 && !st.ladderLeft) h.chimX = x0 + 70;
-    h.body = spr({ tex: ART.houses[i], x: x0 + HW / 2, y: 0, w: HW + 40, h: 580, z: 30 });
-    if (ART.houses[i].rail) h.rail = spr({ tex: ART.houses[i].rail, x: x0 + HW / 2, y: DECK, w: HW + 40, h: 44, z: 54 });
+    h.body = spr({ tex: ART.houses[i], recv: 1, x: x0 + HW / 2, y: 0, w: HW + 40, h: 580, z: 30 });
+    if (ART.houses[i].rail) h.rail = spr({ tex: ART.houses[i].rail, occ: 2, x: x0 + HW / 2, y: DECK, w: HW + 40, h: 44, z: 54 });
     h.spill = spr({ tex: ART.spill, x: h.winX, y: -40, w: 240, h: 90, z: 27, blend: 'add', alpha: 0 });
     h.glowS = spr({ tex: ART.winGlow.lamp, x: h.winX, y: 92, w: 104, h: 106, z: 40, blend: 'add', glow: 1.1, alpha: 0 });
     h.curL = spr({ tex: ART.curtains[i][0], x: h.winX - 52, y: 199, w: 40, h: 104, ax: 0, ay: 1, z: 41, sway: 3, swayPh: i, minL: .12 });
     h.curR = spr({ tex: ART.curtains[i][1], x: h.winX + 52, y: 199, w: 40, h: 104, ax: 1, ay: 1, z: 41, sway: 3, swayPh: i + 2, minL: .12 });
-    h.frame = spr({ tex: ART.winFrame, x: h.winX, y: 72, w: 128, h: 136, z: 42 });
+    h.frame = spr({ tex: ART.winFrame, recv: 1, x: h.winX, y: 72, w: 128, h: 136, z: 42 });
     h.mark = spr({ tex: ART.mark, x: h.doorX, y: 50, w: 46, h: 46, ay: .5, z: 43, vis: false });
-    if (h.ladder) spr({ tex: ART.ladder, x: h.ladder, y: 0, w: 44, h: DECK + 40, z: 33 });
-    h.chim = spr({ tex: ART.chimney[i % 2], x: h.chimX, y: DECK + 4, w: 54, h: 226, z: 52 });
-    if (i < NH - 1) { spr({ tex: ART.alley[i % 2], x: x0 + HW + GAP / 2, y: 0, w: GAP + 20, h: 120, z: 29 }); spr({ tex: ART.plank, x: x0 + HW + GAP / 2, y: DECK - 18, w: GAP + 30, h: 22, z: 31 }); }
+    if (h.ladder) spr({ tex: ART.ladder, occ: 2, x: h.ladder, y: 0, w: 44, h: DECK + 40, z: 33 });
+    h.chim = spr({ tex: ART.chimney[i % 2], occ: 2, x: h.chimX, y: DECK + 4, w: 54, h: 226, z: 52 });
+    if (i < NH - 1) { spr({ tex: ART.alley[i % 2], recv: 1, x: x0 + HW + GAP / 2, y: 0, w: GAP + 20, h: 120, z: 29 }); spr({ tex: ART.plank, recv: 1, x: x0 + HW + GAP / 2, y: DECK - 18, w: GAP + 30, h: 22, z: 31 }); }
     S.houses.push(h);
   }
   // street lamps in four alleys
   S.lamps = [];
   for (const i of [0, 2, 4, 6, 8]) {
     const lx = i === 0 ? houseX(0) - 90 : houseX(i) - GAP / 2;
-    spr({ tex: ART.lamp, x: lx, y: 0, w: 70, h: 340, z: 35 });
+    spr({ tex: ART.lamp, occ: 2, x: lx, y: 0, w: 70, h: 340, z: 35 });
     spr({ tex: ART.pool, x: lx, y: -52, w: 320, h: 80, z: 27, blend: 'add', alpha: .5, tint: [1, .8, .5] });
     spr({ tex: ART.glow, x: lx, y: 272, w: 130, h: 130, ay: .5, z: 36, blend: 'add', glow: 1.6, alpha: .9 });
     S.lamps.push({ x: lx, y: 272 });
   }
-  spr({ tex: ART.drain, x: 240, y: -14, w: 240, h: 260, z: 30 });
-  spr({ tex: ART.cem, x: GATE_X - 40, y: 0, w: 760, h: 470, ax: 0, z: 30 });
+  spr({ tex: ART.drain, recv: 1, x: 240, y: -14, w: 240, h: 260, z: 30 });
+  spr({ tex: ART.cem, recv: 1, x: GATE_X - 40, y: 0, w: 760, h: 470, ax: 0, z: 30 });
   S.gateGlow = spr({ tex: ART.glow, x: GATE_X - 40 + 206, y: 470 - 208, w: 150, h: 150, ay: .5, z: 36, blend: 'add', glow: 1.8, alpha: 0 });
   S.fog.push(spr({ tex: ART.fog[2], x: layerX(1), y: -60, w: 5200, h: 180, z: 45, lit: 0, alpha: .35 }));
   // foreground silhouettes, parallax 1.32, pinned to the bottom and top of the frame
@@ -2419,12 +2486,13 @@ function buildStreet() {
   }
   for (let fx = fx0; fx < fx1; fx += 1400) S.fg.push(spr({ tex: ART.fg.wire, x: fx, y: 330, w: 1400, h: 80, ay: 1, par: FP * .97, parY: 0, z: 69, lit: 0 }));
   // characters
-  S.zomb = spr({ tex: ART.Z.idle[0], x: 200, y: 0, w: 148, h: 185, z: 50, minL: .72, boil: 1.2 });
+  S.zomb = spr({ tex: ART.Z.idle[0], occ: 1, x: 200, y: 0, w: 148, h: 185, z: 50, minL: .72, boil: 1.2 });
   S.note = spr({ tex: ART.note, x: 0, y: 0, w: 30, h: 30, ay: .5, z: 60, lit: 0, vis: false });
-  for (let k = 0; k < 8; k++) S.patrols.push({ s: spr({ tex: ART.P[0].walk[0], w: 120, h: 160, z: 49, minL: .62, boil: 1.2, vis: false }), cone: spr({ tex: ART.cone, w: 330, h: 168, ax: 0, ay: .5, z: 56, blend: 'add', alpha: .55, vis: false, tint: [1, .95, .8] }) });
-  for (let k = 0; k < 5; k++) S.dogs.push({ s: spr({ tex: ART.D.sit[0], w: 85, h: 60, z: 48, minL: .4, boil: 1, vis: false }) });
+  for (let k = 0; k < 8; k++) S.patrols.push({ s: spr({ tex: ART.P[0].walk[0], occ: 1, w: 120, h: 160, z: 49, minL: .62, boil: 1.2, vis: false }), cone: spr({ tex: ART.cone, w: 330, h: 168, ax: 0, ay: .5, z: 56, blend: 'add', alpha: .55, vis: false, tint: [1, .95, .8] }) });
+  for (let k = 0; k < 5; k++) S.dogs.push({ s: spr({ tex: ART.D.sit[0], occ: 1, w: 85, h: 60, z: 48, minL: .4, boil: 1, vis: false }) });
   for (let k = 0; k < 70; k++) S.parts.push(spr({ tex: ART.mote, w: 8, h: 8, ay: .5, z: 60, lit: 0, blend: 'add', vis: false }));
   S.shadows = []; for (let k = 0; k < 14; k++) S.shadows.push(spr({ tex: ART.mote, z: 43.5 + k * .01, lit: 0, alpha: .5, vis: false }));
+  S.mshadows = []; for (let k = 0; k < 14; k++) S.mshadows.push(spr({ tex: ART.mote, z: 43.3 + k * .01, lit: 0, alpha: .3, vis: false, tint: [.55, .6, 1] }));
 }
 /* ---------- the bedroom set (re-dressed for each brain) ---------- */
 function buildRoomSet() {
@@ -2817,6 +2885,13 @@ function silOf(c) {
   x.drawImage(c, 0, 0); x.filter = 'none'; x.globalCompositeOperation = 'source-in'; x.fillStyle = '#0a0812'; x.fillRect(0, 0, sc.width, sc.height);
   SIL.set(c, sc); return sc;
 }
+// moonlight: the moon hangs up and to the right, so every body throws a long, cool shadow down-left onto the wall
+function moonShadow(sh, ch) {
+  if (!ch.vis) { sh.vis = false; return; }
+  const sw = Math.sin(G.t * .35) * .015;
+  sh.vis = true; sh.tex = silOf(ch.tex); sh.flip = ch.flip; sh.par = ch.par; sh.group = ch.group;
+  sh.x = ch.x - ch.h * .3; sh.y = ch.y - ch.h * .22; sh.w = ch.w * 1.05; sh.h = ch.h * 1.15; sh.rot = .36 + sw; sh.alpha = .42;
+}
 function castShadow(sh, ch, lights, skip) {
   let best = null, bw = .08;
   for (const L of lights) {
@@ -2887,11 +2962,12 @@ function frameStreet(dt, lights) {
     ds.s.tex = d.down ? ART.D.down[0] : d.state === 'run' ? ART.D.run[Math.floor(t * 12) % ART.D.run.length] : ART.D.sit[Math.floor(t * 2) % 2];
     if (d.down && MR() < dt) emitStreet('z', d.x + 10, 40);
   });
-  { let n = 0; const SH = S.shadows, cast = (ch, skip) => { if (n < SH.length) castShadow(SH[n++], ch, lights, skip); };
+  if (REN && REN.shadows) { for (const q of S.shadows) q.vis = false; for (const q of S.mshadows) q.vis = false; }
+  else { let n = 0; const SH = S.shadows, cast = (ch, skip) => { if (n < SH.length) { moonShadow(S.mshadows[n], ch); castShadow(SH[n++], ch, lights, skip); } };
     if (G.mode !== 'title') cast(S.zomb);
     S.patrols.forEach((ps, k) => { if (ps.s.vis) cast(ps.s, lights.find(L => L.fl && Math.abs(L.x - G.patrols[k].ox) < 1 && Math.abs(L.y - G.patrols[k].oy) < 1)); });
     S.dogs.forEach(ds => { if (ds.s.vis) cast(ds.s); });
-    for (; n < SH.length; n++) SH[n].vis = false; }
+    for (; n < SH.length; n++) SH[n].vis = S.mshadows[n].vis = false; }
   updStreetParts(dt, lights);
 }
 function emitStreet(kind, x, y) {

@@ -101,6 +101,18 @@
 .sb table.t { font-size: 13px; }
 .sb .form input { padding: 9px 10px; font-size: 14px; }
 
+.gp .cvup { position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 9px; background: #0b0b0bd9; color: var(--text); font: 600 13px var(--sans); cursor: pointer; }
+.gp .cvup:hover, .gp .cvup:focus-within { color: var(--lime); }
+.gp .cvup input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.ed { gap: 10px; }
+.ed .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ed .cov { grid-template-columns: 1fr; }
+.ed .cov > div { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.ed .prev { max-width: 320px; }
+.ed .prev span { color: #fff; font-size: 13px; }
+.ed input[type=file] { font-size: 13px; color: var(--muted); }
+.ed .msg:empty { display: none; }
+
 .first { text-align: center; padding: 48px 20px; border: 1.5px dashed var(--line2); border-radius: var(--r); }
 .first h2 { font: 34px/1 var(--display); letter-spacing: .04em; text-transform: uppercase; margin: 0 0 8px; }
 .first p { color: var(--muted); margin: 0 0 18px; }
@@ -116,4 +128,5 @@
   .row .nx { grid-column: 2 / 4; font-size: 13px; }
   .row > .ic { display: none; }
   .tools button, .tools a { flex: 1 1 auto; }
+  .ed .two { grid-template-columns: 1fr; }
 }

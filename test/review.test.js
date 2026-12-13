@@ -376,6 +376,16 @@ test('the admin and developer pages show the studio forms, and their scripts par
   assert.match(page, /Finish and publish/);
   for (const s of ['add', 'keys', 'studios', 'money']) assert.match(page, new RegExp(`id="sheet-${s}"`));
   assert.match(page, /data-f="live"/);
+  // Owners edit their game's details and key art right in its panel.
+  assert.match(page, /<form class="form gf ed" data-edit="list-game" data-kind="linked">/);
+  for (const n of ['title', 'blurb', 'coverFile', 'cover', 'tags', 'url', 'origins', 'color', 'devices', 'wallet', 'scoreLabel', 'multiplayer', 'coin', 'socialAccounts']) assert.match(page, new RegExp(`name="${n}"`), n);
+  assert.match(page, /data-cover="list-game"/);
+  await worker.fetch(new Request('https://rg.test/api/dev/games/list-game', { method: 'PATCH', headers: { cookie: admin.cookie, 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Renamed', blurb: 'New words', tags: ['puzzle'], wallet: 'optional' }) }), env, {});
+  const edited = await (await worker.fetch(new Request('https://rg.test/dev', { headers: { cookie: admin.cookie } }), env, {})).text();
+  assert.match(edited, /name="title" value="Renamed"/);
+  assert.match(edited, />New words<\/textarea>/);
+  assert.match(edited, /name="tags" value="puzzle"/);
+  assert.match(edited, /<option value="optional" selected>/);
 });
 
 test('staging: a banner on every page, no review wait, and localhost sign-in', async () => {

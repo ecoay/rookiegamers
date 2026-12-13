@@ -1914,7 +1914,7 @@ const FS_BLUR = `
 uniform sampler2D tI; uniform vec2 uDir; uniform float uThr; varying vec2 vUv;
 void main(){
   vec3 s = vec3(0.0); float w[5]; w[0]=0.227; w[1]=0.194; w[2]=0.121; w[3]=0.054; w[4]=0.016;
-  for(int i = -4; i <= 4; i++){ vec3 c = texture2D(tI, vUv + uDir*float(i)).rgb; c = max(c - vec3(uThr), vec3(0.0)); s += c*w[i < 0 ? -i : i]; }
+  for(int i = -4; i <= 4; i++){ vec3 c = textureLod(tI, vUv + uDir*float(i), 0.0).rgb; c = max(c - vec3(uThr), vec3(0.0)); s += c*w[i < 0 ? -i : i]; }
   gl_FragColor = vec4(s, 1.0);
 }`;
 const FS_POST = `
@@ -1966,7 +1966,7 @@ void main(){
     float span = max(dist - uSD[i].w, 0.0); float occ = 0.0;
     for(int k = 0; k < 22; k++){
       float t = (float(k) + j)/22.0; if(t*dist > span) break;
-      vec2 q = P + d*t; vec4 mq = texture2D(tM, vec2(q.x/uAsp, q.y)); float o = max(mq.r, mq.b*uSB[i]);
+      vec2 q = P + d*t; vec4 mq = textureLod(tM, vec2(q.x/uAsp, q.y), 0.0); float o = max(mq.r, mq.b*uSB[i]);
       occ = max(occ, o*(1.0 - t*0.35));
     }
     dark += recv*occ*min(1.0, att*(uSD[i].z > -1.5 ? 2.2 : 1.5));
@@ -1974,7 +1974,7 @@ void main(){
   }
   // moonlight: short soft march toward the moon, up and to the right
   float mo = 0.0;
-  for(int k = 1; k <= 10; k++){ vec2 q = P + uMoon*((float(k) + j)/10.0); vec4 mq = texture2D(tM, vec2(q.x/uAsp, q.y)); mo = max(mo, max(mq.r, mq.b)*(1.0 - float(k)*0.05)); }
+  for(int k = 1; k <= 10; k++){ vec2 q = P + uMoon*((float(k) + j)/10.0); vec4 mq = textureLod(tM, vec2(q.x/uAsp, q.y), 0.0); mo = max(mo, max(mq.r, mq.b)*(1.0 - float(k)*0.05)); }
   dark += recv*mo*uMoonK;
   gl_FragColor = vec4(clamp(dark, 0.0, 0.86), haze);
 }`;
@@ -1985,8 +1985,8 @@ varying vec2 vUv;
 void main(){
   vec2 uv = vUv;
   vec2 o = uTex*1.5;
-  vec3 l = texture2D(tI, uv - vec2(o.x, 0.0)).rgb, r = texture2D(tI, uv + vec2(o.x, 0.0)).rgb;
-  vec3 d = texture2D(tI, uv - vec2(0.0, o.y)).rgb, u = texture2D(tI, uv + vec2(0.0, o.y)).rgb;
+  vec3 l = textureLod(tI, uv - vec2(o.x, 0.0), 0.0).rgb, r = textureLod(tI, uv + vec2(o.x, 0.0), 0.0).rgb;
+  vec3 d = textureLod(tI, uv - vec2(0.0, o.y), 0.0).rgb, u = textureLod(tI, uv + vec2(0.0, o.y), 0.0).rgb;
   vec3 gx = (r - l)*0.5, gy = (u - d)*0.5;
   float E = dot(gx, gx), F = dot(gx, gy), G = dot(gy, gy);
   float disc = sqrt((E - G)*(E - G) + 4.0*F*F);
@@ -1995,7 +1995,7 @@ void main(){
   float A = (l1 + l2) > 1e-6 ? (l1 - l2)/(l1 + l2) : 0.0;
   float ea = uRad*(1.0 + A), eb = uRad/(1.0 + A);
   mat2 Rm = mat2(t.x, t.y, -t.y, t.x);
-  vec3 c0 = texture2D(tI, uv).rgb;
+  vec3 c0 = textureLod(tI, uv, 0.0).rgb;
   vec3 acc = vec3(0.0); float wsum = 0.0;
   for(int k = 0; k < 8; k++){
     vec3 m = c0, sq = c0*c0; float n = 1.0;
@@ -2004,7 +2004,7 @@ void main(){
         float ang = (float(k) + 0.5 + float(j)*0.34)*0.785398;
         vec2 v = vec2(cos(ang), sin(ang))*(float(i)/3.0);
         v = Rm*vec2(v.x*ea, v.y*eb);
-        vec3 c = texture2D(tI, uv + v*uTex).rgb;
+        vec3 c = textureLod(tI, uv + v*uTex, 0.0).rgb;
         m += c; sq += c*c; n += 1.0;
       }
     }

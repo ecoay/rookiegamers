@@ -53,6 +53,10 @@
 .clock .ends small { display: block; font: 600 15px var(--sans); color: var(--text); }
 .clock .ends b { font: 32px/1 var(--display); letter-spacing: .05em; color: var(--gold); }
 .clock .ends b.sm { font-size: 24px; }
+.clock .ends.two { margin-top: 8px; transform: rotate(1deg); }
+.clock .ends > span:first-child .ic { width: 30px; height: 30px; color: var(--gold); }
+.dates { margin: 0 0 14px; color: var(--gold); font: 600 14px var(--sans); }
+.chb .dates { margin: 0; font-size: 12.5px; }
 .clock .cn { display: block; text-align: right; margin: 8px 12px 0; color: var(--muted); font-weight: 600; }
 .side { background: var(--panel); border: 1.5px solid var(--line2); border-radius: var(--r); padding: 14px 16px; }
 .side h2 { display: flex; align-items: center; gap: 10px; font: 800 21px var(--sans); margin: 0 0 10px; }
@@ -185,6 +189,9 @@
 .hkdlg label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .hkdlg input, .hkdlg textarea, .hkdlg select { background: var(--panel2); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; color: var(--text); font: 15px var(--sans); color-scheme: dark; width: 100%; }
 .hkdlg textarea { resize: vertical; }
+.hkdlg .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.hkdlg .three label { min-width: 0; }
+.hkdlg .small { font-size: 12.5px; }
 .hkdlg .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .hkdlg .two label, .hkdlg input { min-width: 0; }
 .hkdlg .row { display: flex; gap: 10px; }
@@ -195,7 +202,7 @@
 .mine .mr a { font-weight: 700; margin-right: 8px; }
 .mine .pills { display: inline-flex; margin: 0; }
 .mine p { margin: 4px 0 0; font-size: 13px; }
-@media (max-width: 520px) { .hkdlg .two { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .hkdlg .two, .hkdlg .three { grid-template-columns: 1fr; } }
 
 @media (max-width: 1180px) {
   .hkgrid { grid-template-columns: minmax(0, 1fr); }

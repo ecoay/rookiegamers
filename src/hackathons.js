@@ -16,6 +16,9 @@ export async function getHackathon(DB, slug) {
   return DB.prepare('SELECT * FROM hackathons WHERE slug = ?').bind(slug).first();
 }
 
+// Developers can enter games until submit_close (or, with none set, until voting closes).
+export const submissionsOpen = (h, t = now()) => phase(h, t) !== 'closed' && !(h.submit_close && t >= h.submit_close);
+
 export function phase(h, t = now()) {
   if (h.vote_open && t < h.vote_open) return 'upcoming';
   if (h.vote_close && t >= h.vote_close) return 'closed';
@@ -134,21 +137,33 @@ async function adminRoute(DB, method, [slug, sub, id], b, url) {
   return { status: 404, error: 'Not found.' };
 }
 
+// The three dates: start (voting and entries open), entries close, voting closes. Null = not set.
+function dates(b, needClose) {
+  const open = toTime(b.voteOpen), sub = toTime(b.submitClose), close = toTime(b.voteClose);
+  if (open === undefined || sub === undefined || close === undefined) return { error: 'Pick valid dates.' };
+  if (needClose && !close) return { error: 'Pick when voting closes.' };
+  if (needClose && !sub) return { error: 'Pick when entries close.' };
+  if (open && close && close <= open) return { error: 'Voting has to close after it opens.' };
+  if (open && sub && sub <= open) return { error: 'Entries have to close after the hackathon starts.' };
+  if (sub && close && sub > close) return { error: 'Entries have to close before voting does.' };
+  return { open, sub, close };
+}
+
 async function saveHackathon(DB, b) {
   const slug = String(b.slug || '').toLowerCase();
   if (!HACK_SLUG_RE.test(slug)) return { status: 400, error: 'Link name: lowercase letters, numbers and dashes, up to 32.' };
   const title = cleanText(b.title, 80);
   if (!title) return { status: 400, error: 'Give it a title.' };
-  const open = toTime(b.voteOpen), close = toTime(b.voteClose);
-  if (open === undefined || close === undefined) return { status: 400, error: 'Pick valid voting dates.' };
-  if (open && close && close <= open) return { status: 400, error: 'Voting has to close after it opens.' };
+  const d = dates(b, false);
+  if (d.error) return { status: 400, error: d.error };
+  const { open, sub, close } = d;
   const blurb = String(b.blurb ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, 2000);
   const prize = cleanText(b.prize, 200);
   const t = now();
-  await DB.prepare(`INSERT INTO hackathons (slug, title, blurb, prize, vote_open, vote_close, published, keep_open, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (slug) DO UPDATE SET title = excluded.title, blurb = excluded.blurb, prize = excluded.prize, vote_open = excluded.vote_open, vote_close = excluded.vote_close, published = excluded.published, keep_open = excluded.keep_open,
+  await DB.prepare(`INSERT INTO hackathons (slug, title, blurb, prize, vote_open, submit_close, vote_close, published, keep_open, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (slug) DO UPDATE SET title = excluded.title, blurb = excluded.blurb, prize = excluded.prize, vote_open = excluded.vote_open, submit_close = excluded.submit_close, vote_close = excluded.vote_close, published = excluded.published, keep_open = excluded.keep_open,
       review = CASE WHEN excluded.published = 1 AND hackathons.review = 'pending' THEN 'approved' ELSE hackathons.review END`)
-    .bind(slug, title, blurb, prize, open, close, b.published ? 1 : 0, b.keepOpen ? 1 : 0, t).run();
+    .bind(slug, title, blurb, prize, open, sub, close, b.published ? 1 : 0, b.keepOpen ? 1 : 0, t).run();
   return { ok: true, slug };
 }
 
@@ -160,18 +175,17 @@ export async function proposeHackathon(DB, pid, b) {
   if (title.length < 3) return { status: 400, error: 'Give it a title.' };
   const blurb = String(b.blurb ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, 2000);
   if (blurb.length < 10) return { status: 400, error: 'Tell people the theme and rules.' };
-  const open = toTime(b.voteOpen), close = toTime(b.voteClose);
-  if (open === undefined || close === undefined) return { status: 400, error: 'Pick valid voting dates.' };
-  if (!close) return { status: 400, error: 'Pick when voting closes.' };
-  if (close <= now()) return { status: 400, error: 'Voting has to close in the future.' };
-  if (open && close <= open) return { status: 400, error: 'Voting has to close after it opens.' };
+  const d = dates(b, true);
+  if (d.error) return { status: 400, error: d.error };
+  const { open, sub, close } = d;
+  if (sub <= now()) return { status: 400, error: 'Entries have to close in the future.' };
   const waiting = await DB.prepare("SELECT COUNT(*) AS n FROM hackathons WHERE submitted_by = ? AND review = 'pending'").bind(pid).first();
   if (waiting.n >= MAX_PENDING) return { status: 429, error: 'You have 3 hackathons waiting for review. Wait for those first.' };
   const base = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 26) || 'jam';
   let slug = base;
   for (let i = 2; await getHackathon(DB, slug); i++) slug = `${base}-${i}`;
-  await DB.prepare(`INSERT INTO hackathons (slug, title, blurb, prize, vote_open, vote_close, published, keep_open, submitted_by, review, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'pending', ?)`).bind(slug, title, blurb, cleanText(b.prize, 200), open, close, pid, now()).run();
+  await DB.prepare(`INSERT INTO hackathons (slug, title, blurb, prize, vote_open, submit_close, vote_close, published, keep_open, submitted_by, review, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 'pending', ?)`).bind(slug, title, blurb, cleanText(b.prize, 200), open, sub, close, pid, now()).run();
   return { status: 200, ok: true, slug };
 }
 
@@ -179,7 +193,7 @@ export async function proposeHackathon(DB, pid, b) {
 export async function enterGame(DB, pid, slug, b) {
   const h = await getHackathon(DB, slug);
   if (!h || !h.published) return { status: 404, error: 'Unknown hackathon.' };
-  if (phase(h) === 'closed') return { status: 403, error: 'This hackathon is over.' };
+  if (!submissionsOpen(h)) return { status: 403, error: 'Entries are closed for this hackathon.' };
   const g = await DB.prepare('SELECT slug, owner_id FROM games WHERE slug = ?').bind(String(b.game || '')).first();
   if (!g || g.owner_id !== pid) return { status: 403, error: 'You can only enter your own games.' };
   if (await DB.prepare('SELECT 1 FROM hackathon_entries WHERE hackathon = ? AND game = ?').bind(slug, g.slug).first()) return { status: 409, error: 'That game is already entered.' };
@@ -217,7 +231,7 @@ const hackForm = (h, games, chosen, jury, t, title) => {
 ${isNew ? '<label>Link name (rookiegamers.com/hackathon/...)<input name="slug" required pattern="[a-z0-9][a-z0-9-]{0,30}[a-z0-9]?" placeholder="winter-jam-2026"></label>' : ''}
 <label>About (theme, rules)<textarea name="blurb" rows="4" maxlength="2000">${esc(h.blurb || '')}</textarea></label>
 <label>Prize (optional)<input name="prize" maxlength="200" value="${esc(h.prize || '')}"></label>
-<div class="acts"><label>Voting opens<input type="datetime-local" name="voteOpen" data-ms="${h.vote_open || ''}"></label><label>Voting closes<input type="datetime-local" name="voteClose" data-ms="${h.vote_close || ''}"></label></div>
+<div class="acts"><label>Starts (entries and voting open)<input type="date" name="voteOpen" data-ms="${h.vote_open || ''}"></label><label>Entries close (end of day)<input type="date" name="submitClose" data-ms="${h.submit_close || ''}"></label><label>Voting closes (end of day)<input type="date" name="voteClose" data-ms="${h.vote_close || ''}"></label></div>
 <label class="chk"><input type="checkbox" name="published"${h.published ? ' checked' : ''}> Published (shows on /hackathons)</label>
 <label class="chk"><input type="checkbox" name="keepOpen"${h.keep_open ? ' checked' : ''}> Keep unpublished entries playable after voting closes (off: they close with the voting, and only the ones you publish stay up)</label>
 ${isNew ? '' : `<fieldset class="box"><legend>Entries</legend><p class="muted">Tick the games in this hackathon. Unpublished games can be played from the hackathon while voting is open, and stay off the rest of the site until you publish them.</p>
@@ -243,7 +257,7 @@ export async function adminHackathonsSection(DB, games) {
     t.notes = notes; t.entries = ents;
     return hackForm(h, games, new Set(ents.map(g => g.slug)), jury, t, title);
   }));
-  return `<style>.hk-form input[type=datetime-local]{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--text);font:15px system-ui,sans-serif;color-scheme:dark}.hk-games{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:4px 12px;width:100%}</style><h2>Hackathons</h2><p class="muted">Set up a hackathon, tick its games and pick judges. Judges and the audience vote separately; results go public on <a href="/hackathons" target="_blank">/hackathons</a> when voting closes. Hackathons players pitch, and games developers enter, wait under Hackathon requests at the top of this page.</p>
+  return `<style>.hk-form input[type=date]{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--text);font:15px system-ui,sans-serif;color-scheme:dark}.hk-games{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:4px 12px;width:100%}</style><h2>Hackathons</h2><p class="muted">Set up a hackathon, tick its games and pick judges. Judges and the audience vote separately; results go public on <a href="/hackathons" target="_blank">/hackathons</a> when voting closes. Hackathons players pitch, and games developers enter, wait under Hackathon requests at the top of this page.</p>
 ${forms.join('')}${hackForm(null, games, new Set(), [], { judge: [], audience: [], notes: [], entries: [] }, title)}`;
 }
 
@@ -254,7 +268,7 @@ export async function adminHackathonQueue(DB) {
     DB.prepare("SELECT e.hackathon, e.game, e.added_at, g.title, g.live, g.kind, g.url, h.title AS htitle, p.name AS by_name FROM hackathon_entries e JOIN games g ON g.slug = e.game JOIN hackathons h ON h.slug = e.hackathon LEFT JOIN players p ON p.id = e.submitted_by WHERE e.status = 'pending' ORDER BY e.added_at").all().then(r => r.results)]);
   const day = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'not set';
   return `<h2>Hackathon requests</h2>${props.length || ents.length ? '' : '<p class="muted">Nothing waiting. Hackathons players pitch, and games developers enter, show up here.</p>'}
-${props.map(h => `<div class="panel q hk-q" data-hk="${esc(h.slug)}"><b>Hackathon: ${esc(h.title)}</b> <span class="muted">pitched by ${esc(h.by_name || 'a player')} · voting ${h.vote_open ? `${esc(day(h.vote_open))} to ` : 'until '}${esc(day(h.vote_close))}${h.prize ? ` · prize: ${esc(h.prize)}` : ''}</span>
+${props.map(h => `<div class="panel q hk-q" data-hk="${esc(h.slug)}"><b>Hackathon: ${esc(h.title)}</b> <span class="muted">pitched by ${esc(h.by_name || 'a player')} · starts ${esc(day(h.vote_open))} · entries close ${esc(day(h.submit_close))} · voting closes ${esc(day(h.vote_close))}${h.prize ? ` · prize: ${esc(h.prize)}` : ''}</span>
 <p style="white-space:pre-line">${esc(h.blurb)}</p><div class="acts"><button class="btn" type="button" data-review="approved">Approve and publish</button><a class="btn ghost" href="/hackathon/${esc(h.slug)}" target="_blank">View</a><input placeholder="Why it isn't approved (they see this)" aria-label="Reason"><button class="btn ghost" type="button" data-review="rejected">Reject</button><span class="msg"></span></div></div>`).join('')}
 ${ents.map(e => `<div class="panel q hk-eq" data-hk="${esc(e.hackathon)}" data-game="${esc(e.game)}"><b>Entry: ${esc(e.title)}</b> <span class="muted">into ${esc(e.htitle)} · by ${esc(e.by_name || 'a developer')}${e.live ? '' : ' · not published'}</span>
 <div class="acts">${e.live ? `<a class="btn ghost" href="/play/${esc(e.game)}" target="_blank">Play it</a>` : e.kind === 'linked' && /^https:\/\//.test(e.url || '') ? `<a class="btn ghost" href="${esc(e.url)}" target="_blank" rel="noopener">Play it</a>` : '<span class="muted small">Uploaded build: playable here once approved</span>'}<button class="btn" type="button" data-review="approved">Approve</button><button class="btn ghost" type="button" data-review="rejected">Reject</button><span class="msg"></span></div></div>`).join('')}`;
@@ -264,11 +278,11 @@ ${ents.map(e => `<div class="panel q hk-eq" data-hk="${esc(e.hackathon)}" data-g
 export const HACK_ADMIN_JS = `document.querySelectorAll('.hk-q,.hk-eq').forEach(q=>q.querySelectorAll('[data-review]').forEach(b=>b.onclick=async()=>{const m=q.querySelector('.msg'),st=b.dataset.review,i=q.querySelector('input');say(m,'Working...');
  try{await api('POST','/hackathons/'+q.dataset.hk+(q.dataset.game?'/entries/'+q.dataset.game:'/review'),{status:st,note:i?i.value:''});location.reload()}catch(err){say(m,err.message,1)}}));
 document.querySelectorAll('.hk-form').forEach(d=>{const slug=d.dataset.hk,f=d.querySelector('form'),msg=f.querySelector('.msg');
- const pad=n=>String(n).padStart(2,'0'),loc=ms=>{const t=new Date(+ms);return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate())+'T'+pad(t.getHours())+':'+pad(t.getMinutes())};
+ const pad=n=>String(n).padStart(2,'0'),loc=ms=>{const t=new Date(+ms);return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate())};
  f.querySelectorAll('[data-ms]').forEach(i=>{if(i.dataset.ms)i.value=loc(i.dataset.ms)});
- const ms=v=>v?new Date(v).getTime():null;
+ const day0=v=>v?new Date(v+'T00:00:00').getTime():null,day1=v=>v?new Date(v+'T23:59:59').getTime():null;
  f.onsubmit=async e=>{e.preventDefault();const x=new FormData(f);say(msg,'Saving...');try{
-  const s=slug||x.get('slug');await api('POST','/hackathons',{slug:s,title:x.get('title'),blurb:x.get('blurb'),prize:x.get('prize'),voteOpen:ms(x.get('voteOpen')),voteClose:ms(x.get('voteClose')),published:!!x.get('published'),keepOpen:!!x.get('keepOpen')});
+  const s=slug||x.get('slug');await api('POST','/hackathons',{slug:s,title:x.get('title'),blurb:x.get('blurb'),prize:x.get('prize'),voteOpen:day0(x.get('voteOpen')),submitClose:day1(x.get('submitClose')),voteClose:day1(x.get('voteClose')),published:!!x.get('published'),keepOpen:!!x.get('keepOpen')});
   if(slug)await api('POST','/hackathons/'+slug+'/entries',{games:[...f.querySelectorAll('.hk-games input:checked')].map(i=>i.value)});
   location.reload()}catch(err){say(msg,err.message,1)}};
  if(!slug)return;

@@ -169,6 +169,8 @@ const COLUMNS = [
   'ALTER TABLE hackathons ADD COLUMN review_note TEXT',
   // Entries a developer sent in themselves wait as 'pending' until an admin approves them.
   "ALTER TABLE hackathon_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'",
+  // submit_close: when developers stop entering games (voting can run on after it, until vote_close).
+  'ALTER TABLE hackathons ADD COLUMN submit_close INTEGER',
   'ALTER TABLE hackathon_entries ADD COLUMN submitted_by TEXT',
 ];
 

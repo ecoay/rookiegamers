@@ -141,7 +141,7 @@ test('hackathons: players pitch hackathons and enter their own games; admins app
   // B pitches one.
   assert.equal((await go('/api/hackathons', null, { title: 'x' })).status, 401, 'needs a session');
   assert.equal((await go('/api/hackathons', sb, { title: 'Tiny Jam', blurb: 'short' })).status, 400);
-  const r = await go('/api/hackathons', sb, { title: 'Tiny Jam!', blurb: 'Make a game smaller than a room.', voteClose: t + 86400e3 });
+  const r = await go('/api/hackathons', sb, { title: 'Tiny Jam!', blurb: 'Make a game smaller than a room.', submitClose: t + 3600e3, voteClose: t + 86400e3 });
   assert.equal(r.status, 200);
   const { slug } = await r.json();
   assert.equal(slug, 'tiny-jam');
@@ -165,9 +165,14 @@ test('hackathons: players pitch hackathons and enter their own games; admins app
   assert.equal((await DB.prepare("SELECT status FROM hackathon_entries WHERE game = ?").bind(g[0]).first()).status, 'pending');
   await admin(DB, 'POST', '/tiny-jam/entries/' + g[0], { status: 'approved' });
   assert.equal((await DB.prepare("SELECT status FROM hackathon_entries WHERE game = ?").bind(g[0]).first()).status, 'approved');
+  // Entries close before voting does.
+  await DB.prepare('UPDATE hackathons SET submit_close = ? WHERE slug = ?').bind(t - 1000, 'tiny-jam').run();
+  await DB.prepare('UPDATE games SET owner_id = ? WHERE slug = ?').bind(B, g[1]).run();
+  assert.equal((await go('/api/hackathons/tiny-jam/enter', sb, { game: g[1] })).status, 403, 'entries closed');
+  assert.match(await (await go('/hackathon/tiny-jam')).text(), /Entries closed/);
 
   // A rejected pitch tells the pitcher why.
-  const r2 = await (await go('/api/hackathons', sb, { title: 'Bad Jam', blurb: 'Something we will not run.', voteClose: t + 86400e3 })).json();
+  const r2 = await (await go('/api/hackathons', sb, { title: 'Bad Jam', blurb: 'Something we will not run.', submitClose: t + 3600e3, voteClose: t + 86400e3 })).json();
   await admin(DB, 'POST', '/' + r2.slug + '/review', { status: 'rejected', note: 'Too close to Tiny Jam' });
   assert.match(await (await go('/hackathon/' + r2.slug, sb)).text(), /Too close to Tiny Jam/);
 });

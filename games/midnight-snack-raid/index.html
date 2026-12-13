@@ -1047,7 +1047,9 @@ function drawZombie(p) {
   handAt(fh[0], fh[1] + 2, -.4 - sp * .8);
   // --- neck ---
   paint(x, { pts: [[hcx - 14, hcy + 46], [hcx - 12, shY + 6], [hcx + 14, shY + 6], [hcx + 16, hcy + 46]], s: false }, skin, { d: 1, ink: 2, lt: [0, -10], rim: 0 });
-  // --- the head ---
+  // --- the head: sculpted bake when the GPU allows, painted otherwise ---
+  const zh = sdfZombieHead(p);
+  if (zh) { x.drawImage(zh, hcx - 80, hcy - 90); return c; }
   const j = (a, b) => [hcx + a, hcy + b];
   const skull = { pts: [j(-36, 56), j(-62, 34), j(-72, -2), j(-62, -46), j(-30, -72), j(8, -76), j(44, -62), j(64, -34), j(70, -14), j(64, -4), j(80, 18), j(68, 26), j(68, 36), j(46, 44), j(10, 50)], s: true };
   paint(x, skull, skin, { d: .14, dir: -.6, dj: .5, len: [6, 18], w: [2, 5], lt: [14, -12], ink: 3.2, shade: .42,
@@ -1143,6 +1145,315 @@ function drawDog(p) {
   dab(x, hx0 - 4, hy + 26, 3, '#e8c86a');
   if (p.bark) paint(x, { pts: [[hx0 + 22, hy + 10], [hx0 + 42, hy + 10], [hx0 + 34, hy + 24]], s: true }, H('#3a1a28'), { d: 1, ink: 1.8, rim: 0 });
   return c;
+}
+
+/* ---------- SDF sculpting: characters raymarched once on the GPU, baked to sprites ----------
+   Soft smin-blended forms, wrap-lit skin with a warm terminator, light bleeding through
+   ears and nose, ambient occlusion in the creases, then an ink contour so the bake sits in
+   the paper-and-ink world. Baked at load (or room entry), never per frame. If WebGL2 is
+   missing or a shader fails, the hand-painted 2D canvases are used instead (?sdf=0 forces that). */
+const SDF = (() => {
+  let gl = null, cv = null, ok = null; const progs = {};
+  const VS = `#version 300 es
+in vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }`;
+  function init() {
+    if (ok !== null) return ok;
+    ok = false;
+    try {
+      if (/[?&]sdf=0/.test(location.search)) return ok;
+      cv = document.createElement('canvas');
+      gl = cv.getContext('webgl2', { preserveDrawingBuffer: true, premultipliedAlpha: false, alpha: true, antialias: false });
+      if (!gl) return ok;
+      const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      ok = true;
+    } catch (e) { ok = false; }
+    return ok;
+  }
+  function prog(name, fs) {
+    if (name in progs) return progs[name];
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) { console.warn('[sdf]', gl.getShaderInfoLog(o)); return null; } return o; };
+    const v = sh(gl.VERTEX_SHADER, VS), f = sh(gl.FRAGMENT_SHADER, fs);
+    if (!v || !f) return progs[name] = null;
+    const p = gl.createProgram(); gl.attachShader(p, v); gl.attachShader(p, f); gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.warn('[sdf]', gl.getProgramInfoLog(p)); return progs[name] = null; }
+    return progs[name] = p;
+  }
+  /* render fs at w*ss x h*ss, downsample into a fresh 2D canvas of w x h */
+  function bake(name, fs, w, h, uni, ss = 2) {
+    if (!init()) return null;
+    try {
+      const p = prog(name, fs); if (!p) return null;
+      const W = Math.round(w * ss), Hh = Math.round(h * ss);
+      cv.width = W; cv.height = Hh; gl.viewport(0, 0, W, Hh);
+      gl.useProgram(p); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      const set = (k, v) => { const l = gl.getUniformLocation(p, k); if (l === null) return; if (typeof v === 'number') (/^u(Kind|Long)$/.test(k) ? gl.uniform1i : gl.uniform1f).call(gl, l, v); else if (v.length === 2) gl.uniform2fv(l, v); else gl.uniform3fv(l, v); };
+      set('uRes', [W, Hh]); set('uSS', ss);
+      for (const k in uni) set(k, uni[k]);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (gl.getError() !== gl.NO_ERROR) return null;
+      // step down in halves for a clean downsample
+      let src = cv, sw = W, sh = Hh;
+      while (sw / 2 >= w * 1.01) { const t = mk(sw / 2, sh / 2); t.x.imageSmoothingQuality = 'high'; t.x.drawImage(src, 0, 0, t.w, t.h); src = t.c; sw = t.w; sh = t.h; }
+      const o = mk(w, h); o.x.imageSmoothingQuality = 'high'; o.x.drawImage(src, 0, 0, o.w, o.h);
+      return o.c;
+    } catch (e) { console.warn('[sdf]', e); return null; }
+  }
+  return { bake, available: () => init() };
+})();
+const rgb3 = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
+
+/* shared GLSL: primitives, blends, noise, the lighting model */
+const SDF_LIB = `#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform float uSS;
+out vec4 o;
+float sdE(vec3 p, vec3 r){ float k0 = length(p / r), k1 = length(p / (r * r)); return k0 * (k0 - 1.) / k1; }
+float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
+float smax(float a, float b, float k){ return -smin(-a, -b, k); }
+float sdCap(vec3 p, vec3 a, vec3 b, float r){ vec3 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0., 1.); return length(pa - ba * h) - r; }
+float sdTorus(vec3 p, vec2 t){ vec2 q = vec2(length(p.xz) - t.x, p.y); return length(q) - t.y; }
+float hash(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z); }
+vec2 U(vec2 a, float d, float m){ return d < a.x ? vec2(d, m) : a; }
+vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
+`;
+
+/* sleeping heads: lying on the pillow, crown toward the headboard (right), face to the ceiling */
+const SDF_HEAD = SDF_LIB + `
+uniform vec3 uSkin, uHair, uAcc, uAcc2, uIris, uInkC; uniform vec2 uHalf;
+uniform int uKind, uLong; uniform float uTilt, uRoll, uOpen, uMouth, uInk;
+const int K_EARBUDS=1, K_BEANIE=2, K_GLASSES=3, K_MASK=4, K_CAP=5, K_BAND=6, K_BEARD=7, K_HEADSET=8, K_CURLERS=9, K_BUN=10, K_AWAKE=11;
+vec3 toL(vec3 w){ float cr = cos(uRoll), sr = sin(uRoll); w.xy = mat2(cr, -sr, sr, cr) * w.xy;
+  float c = cos(uTilt), s = sin(uTilt); return vec3(dot(w, vec3(0, -s, c)), w.x, dot(w, vec3(0, c, s))); }
+vec2 map(vec3 wp){
+  vec3 p = toL(wp), q = vec3(abs(p.x), p.y, p.z);
+  // skull and face, blended like clay
+  float d = sdE(p - vec3(0, .12, -.08), vec3(.92, 1., 1.));
+  d = smin(d, sdE(p - vec3(0, -.42, .14), vec3(.72, .62, .72)), .35);
+  d = smin(d, sdE(q - vec3(.42, -.3, .5), vec3(.3, .26, .26)), .22);
+  d = smin(d, sdE(p - vec3(0, -.8, .36), vec3(.3, .2, .26)), .2);
+  d = smin(d, sdE(q - vec3(.3, .32, .76), vec3(.25, .08, .12)), .1);
+  d = smin(d, sdCap(p, vec3(0, .12, .86), vec3(0, -.16, 1.02), .08), .14);
+  d = smin(d, sdE(p - vec3(0, -.2, 1.0), vec3(.15, .12, .13)), .08);
+  d = smin(d, sdE(q - vec3(.1, -.24, .93), vec3(.07, .05, .06)), .05);
+  d = smin(d, sdE(q - vec3(.88, .02, -.14), vec3(.1, .22, .15)), .08);
+  if (uOpen > .5) d = smax(d, -(length(q - vec3(.34, .1, .8)) - .17), .07);
+  d = smax(d, -sdE(p - vec3(0, -.56, .86), vec3(.17, .03 + .05 * uMouth, .12)), .04);
+  vec2 r = vec2(d, 1.);
+  if (uOpen < .5) { float ey = sdE(q - vec3(.33, .08, .63), vec3(.2, .15, .2)); float sk = smin(r.x, ey, .08); r = vec2(sk, ey < r.x + .03 ? 2. : 1.); }
+  else r = U(r, length(q - vec3(.34, .1, .68)) - .17, 2.);
+  // hair: a cap with a hairline, lumpy, plus a fan across the pillow for long hair
+  if (uKind != K_CAP && uKind != K_BEANIE) {
+    vec3 n = normalize(vec3(0, .5, -.86));
+    float h = sdE(p - vec3(0, .2, -.14), vec3(.97, 1.07, 1.05)) - .022 * noise(vec3(p.x * 16., p.y * 2.2, p.z * 16.)) - .02 * noise(p * 5.);
+    h = smax(h, -(dot(p, n) + .36 - .06 * sin(p.x * 9.)), .1);
+    h = smax(h, -sdE(q - vec3(.9, -.36, .22), vec3(.42, .5, .55)), .1);
+    if (uLong == 0) h = smax(h, -.42 - p.y, .1);
+    if (uKind == K_CURLERS) h += .03;
+    r = U(r, h, 3.);
+    if (uLong == 1) r = U(r, smin(sdE(p - vec3(0, .5, -.82), vec3(1.2, 1.15, .18)), h, .2) - .03 * noise(vec3(p.x * 16., p.y * 2.2, p.z * 16.)), 3.);
+  } else {
+    vec3 n = normalize(vec3(0, .2, -.98));
+    float h = smax(sdE(p - vec3(0, .1, -.12), vec3(.96, 1.02, 1.02)), -(dot(p, n) + .2), .1);
+    r = U(r, h, 3.);
+  }
+  if (uKind == K_BUN) r = U(r, length(p - vec3(0, .95, -.55)) - .36 - .04 * noise(p * 10.), 3.);
+  if (uKind == K_BEARD) {
+    float b = sdE(p - vec3(0, -.62, .38), vec3(.78, .5, .62)) - .05 * noise(p * 12.);
+    b = smax(b, p.y + .46 - .25 * p.z, .1);
+    b = smin(b, sdCap(q, vec3(.05, -.42, .98), vec3(.32, -.5, .8), .06), .06);
+    r = U(r, b, 3.);
+  }
+  // what they wear to bed
+  if (uKind == K_EARBUDS) { r = U(r, length(p - vec3(.93, -.12, .06)) - .085, 4.); r = U(r, sdCap(p, vec3(.93, -.18, .08), vec3(.75, -.8, .3), .018), 4.); }
+  if (uKind == K_BEANIE) { float h = sdE(p - vec3(0, .25, -.12), vec3(1.02, 1.08, 1.08)); h = smax(h, -(dot(p, normalize(vec3(0, .35, -.94))) + .3), .04); h = smin(h, length(p - vec3(0, 1.2, -.25)) - .2 - .04 * noise(p * 14.), .06); r = U(r, h, 4.); }
+  if (uKind == K_CAP) { float h = sdE(p - vec3(0, .25, -.1), vec3(1.0, 1.06, 1.06)); h = smax(h, -(dot(p, normalize(vec3(0, .4, -.92))) + .26), .03);
+    h = min(h, sdE(p - vec3(0, .45, -1.0), vec3(.6, .05, .4))); r = U(r, h, 4.); }
+  if (uKind == K_BAND) { vec3 n = normalize(vec3(0, 1, .4)); float s = abs(sdE(p - vec3(0, .12, -.08), vec3(.95, 1.03, 1.03))) - .045; s = smax(s, abs(dot(p, n) - .52) - .1, .02); r = U(r, s, 4.); }
+  if (uKind == K_MASK) { float m = sdE(p - vec3(0, .12, .7), vec3(.68, .21, .25)); vec3 n = normalize(vec3(0, 1, .1));
+    float s = smax(abs(sdE(p - vec3(0, .12, -.08), vec3(.94, 1.02, 1.02))) - .03, abs(dot(p, n) - .12) - .05, .02); r = U(r, min(m, s), 4.); }
+  if (uKind == K_GLASSES) { vec3 t = q - vec3(.34, .1, .93); float g = sdTorus(t.xzy, vec2(.21, .024));
+    g = min(g, sdCap(p, vec3(-.14, .14, .97), vec3(.14, .14, .97), .022)); g = min(g, sdCap(q, vec3(.55, .12, .9), vec3(.92, .14, .0), .02)); r = U(r, g, 5.); }
+  if (uKind == K_HEADSET) { float s = abs(length(p.xy - vec2(0, .05)) - 1.12) - .06; s = smax(s, abs(p.z + .04) - .08, .02); s = smax(s, -p.y - .05, .02);
+    r = U(r, s, 5.); r = U(r, sdE(q - vec3(1.02, -.05, -.04), vec3(.16, .27, .25)), 4.); r = U(r, sdCap(p, vec3(1.08, -.2, .1), vec3(.55, -.62, .78), .03), 5.); }
+  if (uKind == K_CURLERS) for (int i = 0; i < 6; i++) { float a = -.7 + float(i) * .55; vec3 c = vec3(0, .25, -.14) + vec3(sin(a) * .2, cos(a), -sin(a) * .9) * .97;
+    vec3 pc = p - c; r = U(r, sdCap(pc, vec3(-.32, 0, 0), vec3(.32, 0, 0), .14), 4. + float(i % 2) * .5 + .1); }
+  return r;
+}
+vec3 nrm(vec3 p){ const vec2 e = vec2(.0015, -.0015);
+  return normalize(e.xyy * map(p + e.xyy).x + e.yyx * map(p + e.yyx).x + e.yxy * map(p + e.yxy).x + e.xxx * map(p + e.xxx).x); }
+float ao(vec3 p, vec3 n){ float o = 0., s = 1.; for (int i = 1; i <= 5; i++) { float h = .025 * float(i * i); o += (h - map(p + n * h).x) * s; s *= .65; } return clamp(1. - 1.5 * o, 0., 1.); }
+void main(){
+  vec2 uv = (gl_FragCoord.xy / uRes) * 2. - 1.; uv *= uHalf;
+  vec3 ro = vec3(uv, 4.), rd = vec3(0, 0, -1);
+  float t = 0., md = 1e9; vec2 h = vec2(1, 0); bool hit = false;
+  for (int i = 0; i < 160; i++) { h = map(ro + rd * t); md = min(md, h.x); if (h.x < .0012) { hit = true; break; } t += h.x * .9; if (t > 9.) break; }
+  vec3 ink = lin(uInkC);
+  if (!hit) { float a = 1. - smoothstep(uInk * .45, uInk, md); o = vec4(pow(ink, vec3(1. / 2.2)), a); return; }
+  vec3 p = ro + rd * t, n = nrm(p), v = -rd, lp = toL(p), q = vec3(abs(lp.x), lp.y, lp.z);
+  float m = h.y, spec = .12, rough = 24., sss = 0., kk = 0.;
+  vec3 alb;
+  if (m < 1.5) { alb = lin(uSkin); sss = 1.;
+    vec3 c = q - vec3(.45, -.3, .6); alb *= mix(vec3(1), vec3(1.08, .72, .7), .5 * exp(-9. * dot(c, c)));
+    c = lp - vec3(0, -.2, 1.); alb *= mix(vec3(1), vec3(1.05, .7, .68), .45 * exp(-30. * dot(c, c)));
+    c = q - vec3(.88, .02, -.14); alb *= mix(vec3(1), vec3(1.05, .75, .72), .4 * exp(-20. * dot(c, c)));
+    c = (lp - vec3(0, -.56, .88)) * vec3(.55, 2.6, 1.); alb = mix(alb, lin(vec3(.62, .26, .28)), .65 * exp(-110. * dot(c, c)));
+    if (uKind == K_AWAKE) { c = (q - vec3(.34, -.08, .72)) * vec3(1., 2.2, 1.); alb *= mix(vec3(1), vec3(.72, .6, .72), .7 * exp(-40. * dot(c, c))); }
+  } else if (m < 2.5) {
+    vec3 e = normalize(q - vec3(.34, .1, .67));
+    if (uOpen > .5) { vec3 g = normalize(vec3(-.1, .35, 1.)); float c = dot(e, g);
+      alb = lin(vec3(.94, .9, .86)); alb = mix(alb, lin(vec3(.86, .5, .5)), smoothstep(.1, -.4, c) * .5);
+      if (c > .84) alb = mix(lin(uIris) * (.55 + .7 * noise(e * 40.)), lin(uIris) * .35, smoothstep(.93, .84, c));
+      if (c > .962) alb = vec3(.01); spec = 2.2; rough = 300.;
+    } else { alb = lin(uSkin) * vec3(.93, .8, .8); sss = 1.;
+      vec3 eq = q - vec3(.33, .08, .63); float l = abs(eq.y + .02 + 1.2 * eq.x * eq.x - .4 * eq.z * eq.z);
+      alb = mix(ink, alb, smoothstep(.012, .03, l));
+      alb *= 1. - .25 * smoothstep(.0, -.08, eq.y); }
+  } else if (m < 3.5) { alb = lin(uHair) * (.55 + .5 * noise(vec3(lp.x * 70., lp.y * 4., lp.z * 70.)) + .3 * noise(vec3(lp.x * 20., lp.y * 2., lp.z * 20.))); spec = 0.; kk = 1.;
+  } else if (m < 4.5) { alb = lin(uAcc); spec = uKind == K_CAP ? .05 : .25; rough = 40.;
+    if (uKind == K_BEANIE) alb *= .78 + .3 * smoothstep(.3, .7, fract(atan(lp.x, lp.z) * 4.5));
+    if (uKind == K_MASK) alb *= .9 + .15 * noise(lp * 30.);
+  } else if (m < 4.65) { alb = lin(vec3(.62, .78, .9)); spec = .25; rough = 40.;
+  } else { alb = lin(uAcc2); spec = .9; rough = 90.; }
+  float oc = ao(p, n);
+  vec3 L1 = normalize(vec3(.75, .5, .55)), C1 = vec3(1., .74, .46) * 1.6;
+  vec3 L2 = normalize(vec3(-.75, .55, .35)), C2 = vec3(.4, .52, .95) * .7;
+  vec3 w = vec3(.55, .28, .16) * sss;
+  vec3 d1 = clamp((dot(n, L1) + w) / (1. + w), 0., 1.), d2 = clamp((dot(n, L2) + w) / (1. + w), 0., 1.);
+  float sh = smoothstep(.0, .6, map(p + L1 * .35).x / .35 + .3);
+  vec3 col = alb * (d1 * C1 * mix(.55, 1., sh) + d2 * C2 + vec3(.14, .12, .2) * oc * (.7 + .3 * n.y));
+  col *= mix(1., oc, .75);
+  if (sss > 0.) { float th = clamp(-map(p - n * .12).x / .12, 0., 1.); col += lin(uSkin) * vec3(1., .32, .22) * (1. - th) * .5 * C1 * (.4 + .6 * clamp(-dot(n, L1) + .4, 0., 1.)); }
+  vec3 H1 = normalize(L1 + v), H2 = normalize(L2 + v);
+  col += C1 * spec * pow(max(dot(n, H1), 0.), rough) * oc + C2 * spec * pow(max(dot(n, H2), 0.), rough) * oc;
+  if (kk > 0.) { vec3 T = normalize(vec3(1, 0, 0) - n * n.x); float th = dot(T, H1); float s = pow(sqrt(max(1. - th * th, 0.)), 60.);
+    col += C1 * .2 * s * oc * mix(vec3(1), alb * 4., .5); col += C2 * .15 * pow(sqrt(max(1. - dot(T, H2) * dot(T, H2), 0.)), 20.); }
+  col += C2 * .55 * pow(1. - max(dot(n, v), 0.), 3.) * oc;
+  // painterly: directional dabs, then the ink contour where the form turns away
+  float br = noise(vec3(gl_FragCoord.x / uSS * .07 + gl_FragCoord.y / uSS * .02, gl_FragCoord.y / uSS * .16, m * 7.));
+  col *= .9 + .2 * br;
+  col = col / (1. + col * .12);
+  col = mix(ink, col, smoothstep(.04, .2, dot(n, v)));
+  o = vec4(pow(col, vec3(1. / 2.2)), 1.);
+}`;
+
+const SDF_KIND = { earbuds: 1, beanie: 2, glasses: 3, eyemask: 4, cap: 5, headband: 6, beard: 7, headset: 8, curlers: 9, bun: 10, awake: 11, side: 0 };
+const SDF_ACC = { earbuds: ['#f4f4f4', '#2a2228'], beanie: ['#8a5a3a', '#2a2228'], glasses: ['#888', '#2a2228'], eyemask: ['#f0a8c8', '#2a2228'],
+  cap: ['#2a2a2a', '#2a2228'], headband: ['#ff7a3a', '#2a2228'], headset: ['#7dff3a', '#22222a'], curlers: ['#e8a0b8', '#2a2228'] };
+const SDF_LONG = { tiktok: 1, influencer: 1, speedrunner: 1, prompt: 1 };
+
+/* the sleeper's head as a sculpted bake, same footprint as the painted version (120 x 110 world units) */
+function sdfHead(type) {
+  const s = SLEEPER[type]; if (!s) return null;
+  const K = 1.6, a = s.acc, acc = SDF_ACC[a] || ['#888', '#2a2228'];
+  const i = Object.keys(SLEEPER).indexOf(type);
+  return SDF.bake('head', SDF_HEAD, 120 * K, 110 * K, {
+    uHalf: [1.75, 1.6], uSkin: rgb3(s.skin), uHair: rgb3(s.hair), uAcc: rgb3(acc[0]), uAcc2: rgb3(acc[1]),
+    uIris: rgb3('#5a7a4a'), uInkC: rgb3('#17121d'),
+    uKind: SDF_KIND[a] || 0, uLong: SDF_LONG[type] || 0,
+    uTilt: a === 'side' ? .6 : .32 + (i % 3) * .06, uRoll: -.22 + (i % 2) * .08,
+    uOpen: a === 'awake' ? 1 : 0, uMouth: a === 'awake' ? 0 : .5 + (i % 3) * .25, uInk: .045,
+  }, 2);
+}
+
+/* the zombie's head in three-quarter profile, facing right: tall stitched skull, heavy brow,
+   hooked nose, sunken sockets, heavy-lidded critic's eyes, and a jaw on a real hinge */
+const SDF_ZHEAD = SDF_LIB + `
+uniform vec3 uInkC; uniform vec2 uHalf, uOff; uniform float uJaw, uLid, uBrow, uYaw;
+vec3 toL(vec3 w){ w.xy -= uOff; float c = cos(uYaw), s = sin(uYaw); return vec3(dot(w, vec3(s, 0, -c)), w.y, dot(w, vec3(c, 0, s))); }
+const vec3 EC = vec3(.3, .02, .62);
+vec3 jawP(vec3 p){ vec3 h = vec3(0, -.22, -.12); vec3 r = p - h; float a = uJaw * .5, c = cos(a), s = sin(a); r.yz = mat2(c, s, -s, c) * r.yz; return r + h; }
+float tooth(vec3 p, float y, float side, float seed){ float d = 1e5; for (int i = 0; i < 6; i++) { float th = -1. + float(i) * .4; float L = .05 + .03 * fract(sin(float(i) * 7.1 + seed) * 43.);
+    vec3 c = vec3(sin(th) * .3, y + side * L * .6, .3 + cos(th) * .34); d = min(d, sdE(p - c, vec3(.045, L, .035))); } return d; }
+vec2 map(vec3 wp){
+  vec3 p = toL(wp), q = vec3(abs(p.x), p.y, p.z);
+  float d = sdE(p - vec3(0, .3, -.12), vec3(.8, .92, .95));
+  d = smin(d, sdE(p - vec3(0, -.12, .28), vec3(.6, .5, .6)), .3);
+  d = smin(d, sdE(q - vec3(.27, .2 - uBrow * .03, .7), vec3(.3, .09, .13)), .1);
+  d = smin(d, sdE(q - vec3(.44, -.1, .5), vec3(.17, .12, .2)), .12);
+  d = smax(d, -sdE(q - vec3(.5, -.38, .42), vec3(.2, .18, .2)), .1);
+  d = smin(d, sdCap(p, vec3(0, .12, .82), vec3(0, -.12, 1.1), .075), .12);
+  d = smin(d, sdE(p - vec3(0, -.2, 1.08), vec3(.09, .1, .1)), .08);
+  d = smin(d, sdE(q - vec3(.8, .02, -.12), vec3(.08, .2, .14)), .07);
+  d = smax(d, -(length(q - vec3(.3, .03, .75)) - .17), .08);
+  float cav = sdE(p - vec3(0, -.4, .5), vec3(.36, .1 + uJaw * .12, .42));
+  float d0 = d; d = smax(d, -cav, .03);
+  vec2 r = vec2(d, -cav > d0 - .01 ? 6. : 1.);
+  r = U(r, length(q - EC) - .15, 2.);
+  // heavy lids: a shell over the eyeball, cut where the squint stops
+  float lid = smax(length(q - EC) - .158, -((q - EC).y - (.11 - uLid * .17)), .01);
+  r = U(r, lid, 7.);
+  r = U(r, tooth(p, -.31, -1., 1.), 4.);
+  // the jaw
+  vec3 j = jawP(p), jq = vec3(abs(j.x), j.y, j.z);
+  float jd = smin(sdE(j - vec3(0, -.56, .38), vec3(.42, .15, .42)), sdE(jq - vec3(.38, -.42, .05), vec3(.14, .2, .28)), .15);
+  jd = smin(jd, sdE(j - vec3(0, -.62, .64), vec3(.18, .12, .14)), .1);
+  r = U(r, jd, 1.5);
+  r = U(r, tooth(j, -.45, 1., 9.), 4.);
+  r = U(r, sdE(j - vec3(0, -.48, .45), vec3(.2, .06, .28)), 5.);
+  // a few wisps of hair
+  for (int i = 0; i < 5; i++) { float fi = float(i); vec3 a = vec3(-.3 + fi * .15, 1.1 - abs(fi - 2.) * .05, -.25 + fi * .04);
+    r = U(r, sdCap(p, a, a + vec3(.05 - fi * .03, .22, -.1), .012), 3.); }
+  return r;
+}
+vec3 nrm(vec3 p){ const vec2 e = vec2(.0015, -.0015);
+  return normalize(e.xyy * map(p + e.xyy).x + e.yyx * map(p + e.yyx).x + e.yxy * map(p + e.yxy).x + e.xxx * map(p + e.xxx).x); }
+float ao(vec3 p, vec3 n){ float o = 0., s = 1.; for (int i = 1; i <= 5; i++) { float h = .025 * float(i * i); o += (h - map(p + n * h).x) * s; s *= .65; } return clamp(1. - 1.5 * o, 0., 1.); }
+void main(){
+  vec2 uv = (gl_FragCoord.xy / uRes) * 2. - 1.; uv *= uHalf;
+  vec3 ro = vec3(uv, 4.), rd = vec3(0, 0, -1);
+  float t = 0., md = 1e9; vec2 h = vec2(1, 0); bool hit = false;
+  for (int i = 0; i < 160; i++) { h = map(ro + rd * t); md = min(md, h.x); if (h.x < .0012) { hit = true; break; } t += h.x * .9; if (t > 9.) break; }
+  vec3 ink = lin(uInkC);
+  if (!hit) { float a = 1. - smoothstep(.022, .05, md); o = vec4(pow(ink, vec3(1. / 2.2)), a); return; }
+  vec3 p = ro + rd * t, n = nrm(p), v = -rd, lp = toL(p), q = vec3(abs(lp.x), lp.y, lp.z);
+  float m = h.y, spec = .1, rough = 20., sss = 0.;
+  vec3 skin = lin(vec3(.64, .7, .57)), alb;
+  if (m < 1.7) { alb = skin; sss = .6;
+    vec3 c = q - vec3(.3, .03, .7); alb *= mix(vec3(1), vec3(.7, .55, .78), .5 * exp(-14. * dot(c, c)));
+    c = q - vec3(.48, -.38, .45); alb *= mix(vec3(1), vec3(.7, .68, .8), .6 * exp(-14. * dot(c, c)));
+    alb *= .88 + .2 * noise(lp * 9.);
+    alb = mix(alb, lin(vec3(.4, .48, .3)), .35 * smoothstep(.55, .75, noise(lp * 5. + 3.)));
+    float sl = lp.z + .05 - .12 * lp.x;
+    if (lp.y > .55 && abs(sl) < .014) alb = ink;
+    if (lp.y > .6 && abs(sl) < .045 && abs(fract((lp.x + 1.) * 7.) - .5) < .07) alb = ink;
+    if (m > 1.2) alb *= vec3(.95, 1., .95);
+  } else if (m < 2.5) { vec3 e = normalize(q - EC); float c = dot(e, normalize(vec3(.1, -.05, 1.)));
+    alb = lin(vec3(.94, .9, .7)); alb = mix(alb, lin(vec3(.8, .35, .35)), smoothstep(.3, -.3, c) * .6);
+    if (c > .9) alb = lin(vec3(.12, .1, .1)); spec = 1.6; rough = 220.;
+  } else if (m < 3.5) { alb = ink;
+  } else if (m < 4.5) { alb = lin(vec3(.86, .8, .58)) * (.8 + .3 * noise(lp * 30.)); spec = .5; rough = 60.;
+  } else if (m < 5.5) { alb = lin(vec3(.72, .34, .4)); spec = .6; rough = 50.;
+  } else if (m < 6.5) { alb = lin(vec3(.2, .06, .12)); sss = 0.;
+  } else { alb = skin * vec3(.82, .78, .86); sss = .6; vec3 e = q - EC; float lidY = .11 - uLid * .17;
+    if (abs(e.y - lidY) < .022) alb = ink; }
+  float oc = ao(p, n);
+  vec3 L1 = normalize(vec3(.55, .65, .55)), C1 = vec3(1., .93, .8) * 1.45;
+  vec3 L2 = normalize(vec3(-.8, .2, .4)), C2 = vec3(.42, .5, .85) * .6;
+  vec3 w = vec3(.45, .3, .2) * sss;
+  vec3 d1 = clamp((dot(n, L1) + w) / (1. + w), 0., 1.), d2 = clamp((dot(n, L2) + w) / (1. + w), 0., 1.);
+  float sh = smoothstep(.0, .6, map(p + L1 * .3).x / .3 + .3);
+  vec3 col = alb * (d1 * C1 * mix(.5, 1., sh) + d2 * C2 + vec3(.14, .13, .2) * oc);
+  col *= mix(1., oc, .8);
+  vec3 H1 = normalize(L1 + v); col += C1 * spec * pow(max(dot(n, H1), 0.), rough) * oc;
+  col += vec3(.5, .62, .9) * .45 * pow(1. - max(dot(n, v), 0.), 3.) * oc;
+  float br = noise(vec3(gl_FragCoord.x / uSS * .07 + gl_FragCoord.y / uSS * .02, gl_FragCoord.y / uSS * .16, m * 7.));
+  col *= .9 + .2 * br;
+  col = col / (1. + col * .12);
+  col = mix(ink, col, smoothstep(.04, .2, dot(n, v)));
+  o = vec4(pow(col, vec3(1. / 2.2)), 1.);
+}`;
+const _zhCache = {};
+/* baked zombie head for one pose; 170 x 190 px, drawn at (hcx - 80, hcy - 90) */
+function sdfZombieHead(p) {
+  const jaw = Math.round((p.jaw || 0) * 10) / 10, lid = p.hurt ? 1 : Math.min(1, .35 + (p.squint || 0) * .55), brow = p.brow || 0;
+  const key = jaw + ',' + lid + ',' + brow;
+  if (key in _zhCache) return _zhCache[key];
+  return _zhCache[key] = SDF.bake('zhead', SDF_ZHEAD, 170, 190, {
+    uHalf: [85 / 72, 95 / 72], uOff: [-5 / 72, 5 / 72], uJaw: jaw, uLid: lid, uBrow: brow, uYaw: .42, uInkC: rgb3('#17121d') }, 3);
 }
 
 /* =====================================================================
@@ -1328,6 +1639,7 @@ function blanketCanvas(type) {
   return c;
 }
 function headCanvas(type) {
+  const baked = sdfHead(type); if (baked) return baked;
   srand(6500 + Object.keys(BRAINS).indexOf(type));
   const s = SLEEPER[type], K = 1.6, { c, x } = mk(120 * K, 110 * K);
   const cx = 64 * K, cy = 60 * K;
@@ -2512,7 +2824,7 @@ async function boot() {
   G.mode = 'title'; G.cam.x = 1000;
   last = performance.now();
   requestAnimationFrame(loop);
-  window.__art = ART; window.__msr = { G, PL, S, BRAINS, get renderer() { return REN && REN.kind; }, get flat() { return REN && REN.flat; } };
+  window.__art = ART; window.__head = (t) => headCanvas(t); window.__SLEEPER = SLEEPER; window.__msr = { G, PL, S, BRAINS, get renderer() { return REN && REN.kind; }, get flat() { return REN && REN.flat; } };
 }
 boot().catch(e => { console.error(e); UI.load.textContent = 'Something broke while painting: ' + (e && e.message); });
 </script>

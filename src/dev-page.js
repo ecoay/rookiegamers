@@ -37,6 +37,33 @@ ${g.live ? `<a class="nx" href="/play/${esc(g.slug)}" target="_blank" rel="noope
 ${icon('chev', 'sm')}</div>`;
 }
 
+// The owner's edit form: everything the developer API lets them change (PATCH /api/dev/games/<slug>,
+// PUT .../cover for uploaded art). public/dev.js sends it.
+function editForm(g) {
+  const img = coverSrc(g);
+  const f = (name, label, value, attrs = '') => `<label>${label}<input name="${name}" value="${esc(value ?? '')}" ${attrs}></label>`;
+  const sel = (name, label, value, opts) => `<label>${label}<select name="${name}">${opts.map(([v, l]) => `<option value="${v}"${value === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
+  const chk = (name, label, on) => `<label class="chk"><input type="checkbox" name="${name}"${on ? ' checked' : ''}> ${label}</label>`;
+  return `<form class="form gf ed" data-edit="${esc(g.slug)}" data-kind="${esc(g.kind)}">
+${f('title', 'Title', g.title, 'required minlength="2" maxlength="40"')}
+<label>Description<textarea name="blurb" rows="3" maxlength="280" placeholder="One or two lines players see on the game page and in search">${esc(g.blurb || '')}</textarea></label>
+<div class="cov"><div class="prev" style="--c:${hex(g.color)}">${img ? `<img src="${esc(sizedSrc(img, 640))}" alt="Key art">` : '<span>No art yet</span>'}</div>
+<div><label class="up">Key art (16:9, you crop it next)<input type="file" name="coverFile" accept="image/png,image/jpeg,image/webp,image/gif,image/avif"></label>
+${f('cover', 'Or an image link (https), or a file in your build like cover.png', g.cover)}</div></div>
+${f('tags', 'Tags, comma separated (up to 8, like action, puzzle, multiplayer)', (g.tags || []).join(', '))}
+${g.kind === 'linked' ? f('url', 'Game link', g.url, 'placeholder="https://"') + f('origins', 'Sites allowed to use your key (comma separated)', (g.origins || []).join(', ')) : ''}
+<div class="two">${f('color', 'Card color', hex(g.color), 'type="color"')}
+${sel('devices', 'Plays on', g.devices || 'both', [['both', 'Phone and computer'], ['desktop', 'Computer'], ['mobile', 'Phone']])}</div>
+${sel('wallet', 'Crypto wallet', g.wallet || 'none', [['none', 'Not used'], ['optional', 'Optional (unlocks extras)'], ['required', 'Required (Web3 Arcade, 18+)']])}
+<div class="two">${f('scoreLabel', 'Leaderboard score name', g.scoreLabel || 'Score', 'maxlength="20"')}
+${sel('scoreOrder', 'Best score is', g.scoreOrder || 'desc', [['desc', 'Highest'], ['asc', 'Lowest (like a time)']])}</div>
+${chk('multiplayer', 'Multiplayer', g.multiplayer)}
+${chk('coin', 'Take RookieGamers coin as a discounted way to pay', g.coin)}
+<div data-payout${g.coin ? '' : ' hidden'}>${f('payoutWallet', 'Solana address for your coin share', g.payoutWallet, 'placeholder="Your wallet address"')}</div>
+${chk('socialAccounts', "Uses players' linked social accounts (ids and handles)", g.socialAccounts)}
+<div class="acts"><button class="btn small" type="submit">Save</button><span class="msg" role="status"></span></div></form>`;
+}
+
 function pane(g, studios, plays, m) {
   const [label, cls] = STATUS[g.status] || STATUS.draft;
   const studio = studios.find(s => s.slug === g.studio);
@@ -50,12 +77,14 @@ function pane(g, studios, plays, m) {
 <div class="acts"><button class="btn small" type="button" data-pub="${esc(g.slug)}">${g.status === 'rejected' ? 'Publish again' : 'Publish'}</button><a class="btn ghost small" href="/docs" target="_blank">SDK docs</a></div>`;
   const sec = (id, ic, title, sub, body, open = false) => `<details class="sec" data-sec="${id}"${open ? ' open' : ''}><summary>${icon(ic)}<span><b>${title}</b><small>${sub}</small></span>${icon('chev', 'sm')}</summary><div class="sb">${body}</div></details>`;
   return `<section class="gp" data-g="${esc(g.slug)}" hidden aria-label="${esc(g.title)}">
-<div class="cv" style="--c:${hex(g.color)}">${coverSrc(g) ? `<img src="${esc(sizedSrc(coverSrc(g), 640))}" alt="">` : `<span>${esc((g.title || '?').charAt(0).toUpperCase())}</span>`}<span class="chip ${cls}">${label}</span></div>
+<div class="cv" style="--c:${hex(g.color)}">${coverSrc(g) ? `<img src="${esc(sizedSrc(coverSrc(g), 640))}" alt="">` : `<span>${esc((g.title || '?').charAt(0).toUpperCase())}</span>`}<span class="chip ${cls}">${label}</span>
+<label class="cvup">${icon('upload', 'sm')}${coverSrc(g) ? 'Change art' : 'Add art'}<input type="file" data-cover="${esc(g.slug)}" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" aria-label="Upload key art for ${esc(g.title)}"></label></div>
 <h2>${esc(g.title)}</h2>
 <p class="by">${studio ? `${studio.logo ? `<img src="${esc(sizedSrc(studio.logo, 64))}" alt="" width="18" height="18">` : ''}<a href="/studio/${esc(studio.slug)}">${esc(studio.name)}</a>` : esc(g.developer || '')}</p>
 <div class="stats"><div><small>Plays, 30 days</small><b>${compact(plays)}</b></div><div><small>Kind</small><b>${g.kind === 'linked' ? 'Linked' : 'Uploaded'}</b></div><div><small>${g.kind === 'hosted' ? 'Live build' : 'Link'}</small><b title="${esc(g.kind === 'hosted' ? g.version || '' : g.url || '')}">${esc(g.kind === 'hosted' ? g.version || 'None' : (g.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '') || '-')}</b></div></div>
 <div class="next${g.live ? '' : ' todo'}" data-next><h3>${g.live ? 'Next step' : g.status === 'pending' ? 'In review' : 'Finish and publish'}</h3>${next}<p class="msg" role="status"></p></div>
 <label class="stsel">Studio<select data-studio-for="${esc(g.slug)}" aria-label="Studio for ${esc(g.title)}"><option value="">None (shows your developer name)</option>${studios.map(st => `<option value="${esc(st.slug)}"${g.studio === st.slug ? ' selected' : ''}>${esc(st.name)}</option>`).join('')}</select></label>
+${sec('edit', 'wand', 'Edit details', 'Title, description, key art, tags, link and settings', editForm(g))}
 ${sec('clips', 'film', 'Clips', m ? `Short gameplay clips for ads and the game page${m.clipCount ? ` · ${m.clipCount}` : ''}` : 'Short gameplay clips', m ? m.clipsHTML : '')}
 ${sec('store', 'bag', 'Store products', m ? `Items players can buy in the game${m.productCount ? ` · ${m.productCount}` : ''}` : 'Items players can buy', m ? m.storeHTML : '')}
 ${sec('ads', 'mega', 'Ads', m ? m.adsLabel : 'The ad loop', m ? m.adsHTML : '')}
@@ -73,7 +102,7 @@ export function devHomePage({ me, site, isAdmin, games, keys, studios, plays, ca
 ${keys.length ? `<table class="t"><tr><th>Name</th><th>Key</th><th>Last used</th><th></th></tr>${keys.map(k => `<tr><td>${esc(k.label)}</td><td><code>${esc(k.prefix)}...</code></td><td>${k.used_at ? new Date(k.used_at).toISOString().slice(0, 10) : 'never'}</td><td><button class="btn ghost small" data-del="${esc(k.prefix)}" type="button">Delete</button></td></tr>`).join('')}</table>` : ''}
 ${agents}<p><a href="/docs">The SDK and developer API reference</a></p>`;
   const addBody = `<form class="form gf" id="addForm">
-<label>Game title<input name="title" required maxlength="60" placeholder="Like Lantern Run"></label>
+<label>Game title<input name="title" required maxlength="40" placeholder="Like Lantern Run"></label>
 <label>Link name (rookiegamers.com/play/...)<input name="slug" required pattern="[a-z0-9][a-z0-9-]{0,31}" placeholder="lantern-run"></label>
 <label>Where it runs<select name="kind"><option value="linked">At its own link (my site, Vercel, itch...)</option><option value="hosted">Uploaded to RookieGamers (by my AI or the CLI)</option></select></label>
 <label data-url>Game link<input name="url" placeholder="https://"></label>

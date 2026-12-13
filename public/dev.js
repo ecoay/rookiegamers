@@ -80,6 +80,33 @@
     try { await api('PATCH', '/games/' + sel.dataset.studioFor, { studio: sel.value || null }); location.reload(); } catch (err) { alert(err.message); }
   });
 
+  // Edit details: crop and upload new key art (16:9, 1280x720), then save the fields.
+  const ART = { aspect: 16 / 9, width: 1280, height: 720, title: 'Crop your key art (16:9)' };
+  const sendArt = (slug, file) => api('PUT', '/games/' + slug + '/cover', file, file.type || 'application/octet-stream');
+  $$('[data-cover]').forEach(inp => inp.onchange = async () => {
+    const f0 = inp.files[0]; inp.value = ''; if (!f0) return;
+    try { const c = await rgCrop(f0, ART); if (!c) return; await sendArt(inp.dataset.cover, c); location.hash = 'g=' + inp.dataset.cover; location.reload(); } catch (err) { alert(err.message); }
+  });
+  $$('form[data-edit]').forEach(form => {
+    const slug = form.dataset.edit, f = form.elements, msg = $('.msg', form), prev = $('.prev', form);
+    cropInto(f.coverFile, ART, u => { prev.innerHTML = '<img alt="New key art">'; prev.firstChild.src = u; say(msg, 'New art ready. Press Save.'); });
+    f.coin.onchange = () => { $('[data-payout]', form).hidden = !f.coin.checked; };
+    const list = v => v.split(',').map(x => x.trim()).filter(Boolean);
+    form.onsubmit = async e => {
+      e.preventDefault(); say(msg, 'Saving...');
+      const b = { title: f.title.value, blurb: f.blurb.value, tags: list(f.tags.value), color: f.color.value, devices: f.devices.value, wallet: f.wallet.value,
+        scoreLabel: f.scoreLabel.value, scoreOrder: f.scoreOrder.value, multiplayer: f.multiplayer.checked, coin: f.coin.checked, socialAccounts: f.socialAccounts.checked };
+      if (f.coin.checked) b.payoutWallet = f.payoutWallet.value.trim();
+      if (form.dataset.kind === 'linked') { b.url = f.url.value.trim(); b.origins = list(f.origins.value); if (!b.origins.length && /^https?:\/\//.test(b.url)) b.origins = [new URL(b.url).origin]; }
+      try {
+        if (form._img) { await sendArt(slug, form._img); form._img = null; }
+        else b.cover = f.cover.value.trim();
+        await api('PATCH', '/games/' + slug, b);
+        location.hash = 'g=' + slug; location.reload();
+      } catch (err) { say(msg, err.message, 1); }
+    };
+  });
+
   // Add a game.
   const add = $('#addForm');
   if (add) {

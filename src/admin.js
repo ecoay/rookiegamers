@@ -80,6 +80,7 @@ export const STUDIO_JS = `document.querySelectorAll('.st-form').forEach(d=>{cons
   const b={slug,name:x.get('name'),url:x.get('url'),bio:x.get('bio'),links:[...links.querySelectorAll('.lk')].map(r=>({title:r.querySelector('[data-f=title]').value,url:r.querySelector('[data-f=url]').value,blurb:r.querySelector('[data-f=blurb]').value}))};
   if(f.domain)b.domain=x.get('domain');
   await api('POST','/studios',b);location.reload()}catch(err){say(msg,err.message,1)}};
+ d.querySelectorAll('[data-mod]').forEach(b=>b.onclick=async()=>{try{await api('POST','/studios/'+slug+'/moderate',JSON.parse(b.dataset.mod));location.reload()}catch(err){say(msg,err.message,1)}});
  f.querySelector('[data-del]').onclick=async()=>{if(!confirm('Delete this studio? Its games go back to showing the developer name.'))return;try{await api('DELETE','/studios/'+slug,{});location.reload()}catch(err){say(msg,err.message,1)}};
  const tm=d.querySelector('.team'),tmsg=tm.querySelector('.tmsg'),q=tm.querySelector('[data-q]'),role=tm.querySelector('[data-role]'),found=tm.querySelector('.found');
  tm.querySelectorAll('[data-out]').forEach(b=>b.onclick=async()=>{try{await api('DELETE','/studios/'+slug+'/team/'+b.dataset.out);location.reload()}catch(err){say(tmsg,err.message,1)}});
@@ -112,11 +113,14 @@ function studioForm(s, admin) {
 <label>Bio<textarea name="bio" rows="5" maxlength="1500" placeholder="Who you are, what you make, what's coming next">${esc(s.bio)}</textarea></label>
 <div class="cov" style="grid-template-columns:120px 1fr"><div class="lprev">${logo(' big')}</div>
 <label class="up">Studio icon (you crop it square next)<input type="file" name="logoFile" accept="image/png,image/jpeg,image/webp,image/gif,image/avif"></label></div>
-<fieldset class="box"><legend>Games outside RookieGamers</legend><p class="muted">Shown in their own section on your studio page. They open on their own sites.</p>
+<fieldset class="box"><legend>Games outside RookieGamers</legend><p class="muted">Shown on your studio page once this studio has a live game on RookieGamers. Link to Steam, Epic Games Store, Xbox, Microsoft Store, PlayStation Store, Nintendo eShop, App Store or Google Play, or to your own studio website once RookieGamers approves it. Links to other game sites aren't allowed (<a href="/terms#studio-pages" target="_blank">studio rules</a>).</p>
+${!s.liveGames ? '<p class="note">Locked: publish a game under this studio first.</p>' : ''}${s.url && !s.siteOk ? '<p class="note">Your website is waiting for approval. Until then it isn\'t shown and games can\'t link to it.</p>' : ''}
 <div class="links">${(s.links || []).map(linkRow).join('')}</div><template class="lk-tpl">${linkRow()}</template>
 <button class="btn ghost small" type="button" data-addlink>Add a game link</button></fieldset>
 ${admin ? `<label>Own domain (like fishtart.com). Attach it to the rookiegamers Worker in Cloudflare first; then it shows this studio page.<input name="domain" value="${esc(s.domain || '')}" placeholder="fishtart.com"></label>`
     : s.domain ? `<p class="muted">Your domain <b>${esc(s.domain)}</b> shows this studio page.</p>` : '<p class="muted">Want your own domain (like yourstudio.com) to show this page? Ask RookieGamers support.</p>'}
+${admin ? `<fieldset class="box"><legend>Admin</legend><p>${s.hidden ? '<b>Page taken down.</b> ' : ''}Live games: ${s.liveGames || 0}. Website ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a> ${s.siteOk ? 'approved' : '<b>not approved</b>'}` : 'none'}.</p>
+<div class="acts">${s.url ? `<button class="btn ghost small" type="button" data-mod='${s.siteOk ? '{"siteOk":false}' : '{"siteOk":true}'}'>${s.siteOk ? 'Refuse website' : 'Approve website'}</button>` : ''}<button class="btn ghost small" type="button" data-mod='${s.hidden ? '{"hidden":false}' : '{"hidden":true}'}'>${s.hidden ? 'Put page back' : 'Take page down'}</button></div></fieldset>` : ''}
 <div class="acts"><button class="btn" type="submit">Save</button><a class="btn ghost" href="/studio/${esc(s.slug)}" target="_blank">View</a><button class="btn ghost" type="button" data-del>Delete</button><span class="msg"></span></div>
 </form>
 <div class="team gf"><h3>Team</h3><p class="muted">RookieGamers players on your team. They show on your studio page and their profiles. Changes here save right away.</p>

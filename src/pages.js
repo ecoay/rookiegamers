@@ -2,7 +2,7 @@ import { getGame, playableGame, getPlayer, publicPlayer, avatarFor, gameView, mo
 import { sessionPlayer, sessionPlayerRow, providers, safeNext, setCookie } from './auth.js';
 import { getShare, isBot, countShareClick, validVia, referralStats, gemHistory, GEMS, linkGems, VIA_COOKIE, SHARE_COOKIE, VIA_DAYS, REFERRAL_PLAY_MS } from './growth.js';
 import { frontPage, topScores, fame, sealIfDue } from './play.js';
-import { isDeveloper, myGames, listKeys, siteURL, getStudio, studioView, listStudios, studioTeam, playerStudios, STUDIO_SLUG_RE } from './dev.js';
+import { isDeveloper, myGames, listKeys, siteURL, getStudio, studioView, listStudios, studioTeam, playerStudios, STUDIO_SLUG_RE, ownHosts, linkAllowed } from './dev.js';
 import { mintFor } from './api.js';
 import { devMoneySection } from './money-api.js';
 import { devHomePage } from './dev-page.js';
@@ -151,7 +151,7 @@ async function play(DB, req, env, url, slug) {
   if (!f) return notFound(me, 'This game is still being uploaded.');
   const { frame, ref } = f;
   const [monthly, alltime, hall, others, studioRow] = await Promise.all([topScores(DB, g, monthKey(), 10), topScores(DB, g, 'all', 10), fame(DB, { game: g.slug, limit: 9 }), frontPage(DB), g.studio ? getStudio(DB, g.studio) : null]);
-  const studio = studioView(studioRow);
+  const studio = studioRow && !studioRow.hidden_at ? studioView(studioRow) : null;
   const more = others.filter(o => o.slug !== g.slug).slice(0, 4);
   const v = gameView(g);
   const body = `<div class="play"><div><div class="stage">${gameLoading(g, f)}${gameIframe(g, f)}</div>
@@ -226,10 +226,15 @@ async function sharePage(DB, req, env, id) {
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 export async function studioPage(DB, req, env, slug, { onDomain = false } = {}) {
   const [row, me] = await Promise.all([getStudio(DB, slug), onDomain ? null : viewer(DB, req)]);
-  if (!row) return notFound(me, 'No studio here.');
+  if (!row || row.hidden_at) return notFound(me, 'No studio here.');
   const s = studioView(row);
   const [all, team] = await Promise.all([frontPage(DB), studioTeam(DB, s.slug)]);
   const games = all.filter(g => g.studio === s.slug);
+  // Outside links and the website show only once the studio has a live game here, and only to
+  // stores or its own approved site (src/dev.js linkAllowed).
+  const own = ownHosts(s);
+  s.links = games.length ? s.links.filter(l => linkAllowed(l.url, own)) : [];
+  if (!games.length || !s.siteOk) s.url = null;
   const page = siteURL(env) + '/studio/' + s.slug;
   const firstLine = (s.bio || '').split('\n')[0];
   const desc = firstLine || `Free web games by ${s.name}, playable in your browser on RookieGamers.`;
@@ -249,7 +254,7 @@ ${team.length ? `<h2>Team</h2><div class="steam">${team.map(t => `<a class="smem
 // days; Newest and A to Z sort in the browser. Studios with no live game yet are listed last.
 async function studiosPage(DB, req, env) {
   const [me, games, rows] = await Promise.all([viewer(DB, req), frontPage(DB), DB.prepare('SELECT * FROM studios').all()]);
-  const list = rows.results.map(r => {
+  const list = rows.results.filter(r => !r.hidden_at).map(r => {
     const st = studioView(r), mine = games.filter(g => g.studio === st.slug);
     return { ...st, created: r.created_at || 0, games: mine, plays: mine.reduce((n, g) => n + (g.stats?.plays || 0), 0) };
   }).sort((a, b) => (b.games.length > 0) - (a.games.length > 0) || b.plays - a.plays || a.name.localeCompare(b.name));

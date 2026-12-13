@@ -377,6 +377,10 @@ export async function apiDev(req, env, DB, url, { admin = false } = {}) {
     if ((m = path.match(/^\/studios\/([a-z0-9-]{1,32})\/team$/)) && method === 'POST') return json(await dev.addTeamMember(DB, pid, m[1], await readJSON(req), admin));
     if ((m = path.match(/^\/studios\/([a-z0-9-]{1,32})\/team\/(p[a-f0-9]{20})$/)) && method === 'DELETE') return json(await dev.removeTeamMember(DB, pid, m[1], m[2], admin));
     if (path === '/studios' && method === 'POST') return json({ studio: await dev.saveStudio(DB, pid, await readJSON(req), admin) });
+    if ((m = path.match(/^\/studios\/([a-z0-9-]{1,32})\/moderate$/)) && method === 'POST') {
+      if (!admin) return json({ error: 'Only RookieGamers admins can do that.' }, 403);
+      return json({ studio: await dev.moderateStudio(DB, m[1], await readJSON(req)) });
+    }
     if ((m = path.match(/^\/studios\/([a-z0-9-]{1,32})$/)) && method === 'DELETE') return json(await dev.deleteStudio(DB, pid, m[1], admin));
     if ((m = path.match(/^\/studios\/([a-z0-9-]{1,32})\/logo$/)) && method === 'PUT') {
       const body = await req.arrayBuffer();

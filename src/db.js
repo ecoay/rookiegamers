@@ -172,6 +172,11 @@ const COLUMNS = [
   // submit_close: when developers stop entering games (voting can run on after it, until vote_close).
   'ALTER TABLE hackathons ADD COLUMN submit_close INTEGER',
   'ALTER TABLE hackathon_entries ADD COLUMN submitted_by TEXT',
+  // Studio outside links (src/dev.js linkAllowed). site_ok: an admin approved the studio's website as
+  // its own (null: from before approvals; 0: waiting or refused). hidden_at: an admin took the studio
+  // page down (data kept).
+  'ALTER TABLE studios ADD COLUMN site_ok INTEGER',
+  'ALTER TABLE studios ADD COLUMN hidden_at INTEGER',
 ];
 
 export async function migrate(DB) {
@@ -182,6 +187,8 @@ export async function migrate(DB) {
   await migrateMoney(DB);
   // Developers who already have a live game were approved before the review queue existed.
   await DB.prepare('UPDATE developers SET approved_at = created_at WHERE approved_at IS NULL AND player_id IN (SELECT owner_id FROM games WHERE live = 1 AND owner_id IS NOT NULL)').run();
+  // Studios from before website approvals: a website is approved if the studio has a live game.
+  await DB.prepare('UPDATE studios SET site_ok = CASE WHEN EXISTS (SELECT 1 FROM games g WHERE g.studio = studios.slug AND g.live = 1) THEN 1 ELSE 0 END WHERE site_ok IS NULL').run();
   await refundRetired(DB);
   await keepWornRookie(DB);
   // Everyone who joined through an invite is friends with the player who invited them.

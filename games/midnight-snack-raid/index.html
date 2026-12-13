@@ -2314,7 +2314,7 @@ function buildRoomSet() {
   r.front = []; for (let k = 0; k < 2; k++) r.front.push(spr({ group: g, tex: ART.mote, z: 17 + k * .1, vis: false }));
   r.core = spr({ group: g, tex: ART.glow, w: 120, h: 120, ay: .5, z: 18, blend: 'add', glow: 1.8 });
   r.cone = spr({ group: g, tex: ART.cone, w: 420, h: 300, ax: 0, ay: .5, z: 19, blend: 'add', alpha: .3, rot: -Math.PI / 2, vis: false });
-  r.zomb = spr({ group: g, tex: ART.Z.walk[0], x: RX - 300, y: RY, w: 162, h: 202, zd: -40, z: 20, minL: .42, boil: 1.2 });
+  r.zomb = spr({ group: g, tex: ART.Z.walk[0], x: RX - 300, y: RY - 6, w: 256, h: 320, zd: -40, z: 20, minL: .42, boil: 1.2 });
   r.motes = []; for (let k = 0; k < 46; k++) r.motes.push(spr({ group: g, tex: ART.mote, w: 7, h: 7, ay: .5, z: 21, lit: 0, blend: 'add', zd: -60, vis: false }));
   r.parts = []; for (let k = 0; k < 24; k++) r.parts.push(spr({ group: g, tex: ART.z, w: 26, h: 26, ay: .5, z: 22, lit: 0, zd: -50, vis: false }));
   r.doorFg = spr({ group: g, tex: ART.door, x: RX - 560, y: RY - 80, w: 200, h: 700, ax: 0, zd: 80, z: 25, lit: 0 });
@@ -2527,7 +2527,7 @@ function updateRoom(dt) {
   if (!r.card) G.dawnT = Math.max(1, G.dawnT - dt);
   r.t += dt; const t = r.t, b = r.b, RS = S.room;
   // zombie shuffles to the bedside
-  const walkEnd = 1.7, bx = RX + 168;
+  const walkEnd = 1.7, bx = RX + 128;
   if (t < walkEnd) { r.zx = lerp(RX - 300, bx, smooth(0, walkEnd, t)); }
   RS.zomb.x = r.zx;
   let frame;

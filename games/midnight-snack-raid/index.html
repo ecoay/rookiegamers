@@ -2424,6 +2424,7 @@ function buildStreet() {
   for (let k = 0; k < 8; k++) S.patrols.push({ s: spr({ tex: ART.P[0].walk[0], w: 120, h: 160, z: 49, minL: .62, boil: 1.2, vis: false }), cone: spr({ tex: ART.cone, w: 330, h: 168, ax: 0, ay: .5, z: 56, blend: 'add', alpha: .55, vis: false, tint: [1, .95, .8] }) });
   for (let k = 0; k < 5; k++) S.dogs.push({ s: spr({ tex: ART.D.sit[0], w: 85, h: 60, z: 48, minL: .4, boil: 1, vis: false }) });
   for (let k = 0; k < 70; k++) S.parts.push(spr({ tex: ART.mote, w: 8, h: 8, ay: .5, z: 60, lit: 0, blend: 'add', vis: false }));
+  S.shadows = []; for (let k = 0; k < 14; k++) S.shadows.push(spr({ tex: ART.mote, z: 43.5 + k * .01, lit: 0, alpha: .5, vis: false }));
 }
 /* ---------- the bedroom set (re-dressed for each brain) ---------- */
 function buildRoomSet() {
@@ -2445,6 +2446,7 @@ function buildRoomSet() {
   r.front = []; for (let k = 0; k < 2; k++) r.front.push(spr({ group: g, tex: ART.mote, z: 17 + k * .1, vis: false }));
   r.core = spr({ group: g, tex: ART.glow, w: 120, h: 120, ay: .5, z: 18, blend: 'add', glow: 1.8 });
   r.cone = spr({ group: g, tex: ART.cone, w: 420, h: 300, ax: 0, ay: .5, z: 19, blend: 'add', alpha: .3, rot: -Math.PI / 2, vis: false });
+  r.zshadow = spr({ group: g, tex: ART.mote, x: RX, y: RY, w: 100, h: 100, zd: -214, z: 7, lit: 0, alpha: .5, vis: false });
   r.zomb = spr({ group: g, tex: ART.Z.walk[0], x: RX - 300, y: RY - 8, w: 344, h: 430, zd: -40, z: 20, minL: .42, boil: 1.2 });
   r.motes = []; for (let k = 0; k < 46; k++) r.motes.push(spr({ group: g, tex: ART.mote, w: 7, h: 7, ay: .5, z: 21, lit: 0, blend: 'add', zd: -60, vis: false }));
   r.parts = []; for (let k = 0; k < 24; k++) r.parts.push(spr({ group: g, tex: ART.z, w: 26, h: 26, ay: .5, z: 22, lit: 0, zd: -50, vis: false }));
@@ -2668,6 +2670,9 @@ function updateRoom(dt) {
   else if (t < 3.45) frame = ART.Z.bite[t < 2.8 ? 0 : 1];
   else frame = (r.stars <= 1 ? ART.Z.scribbleHang : ART.Z.scribble)[Math.floor(t * 6) % 2];
   RS.zomb.tex = frame;
+  { const L = ROOMLIGHT[r.type], lx = RX + L.x, sh = RS.zshadow, dx = RS.zomb.x - lx, near = clamp(1 - Math.abs(dx) / 900, 0, 1), k = 1.05 + near * .75;
+    sh.vis = true; sh.tex = silOf(frame); sh.flip = RS.zomb.flip; sh.x = lx + dx * k; sh.y = RY + 10; sh.w = RS.zomb.w * k; sh.h = RS.zomb.h * k;
+    sh.rot = clamp(-Math.atan2(dx, (L.y + 300)) * .35, -.35, .35); sh.alpha = .38 + near * .22; }
   // camera pushes in a breath
   const push = smooth(.5, 2.4, t);
   G.roomCam.x = lerp(RX, RX + 85, push); G.roomCam.y = lerp(RY + 270, RY + 190, push); G.roomCam.z = lerp(1, 1.42, push) + (r.bitten ? Math.max(0, .06 - (t - 2.55) * .1) : 0);
@@ -2802,6 +2807,35 @@ function tellLight(h, t) {
   return [.5, acc];
 }
 let PARTI = 0;
+/* ---------- cast shadows: every character throws its silhouette onto the walls behind it,
+   from whichever lamp or torch is lighting it hardest; they swing and grow as things move ---------- */
+const SIL = new Map();
+function silOf(c) {
+  let o = SIL.get(c); if (o) return o;
+  const { c: sc, x } = mk(c.width, c.height);
+  try { x.filter = 'blur(' + Math.max(1, c.width / 260) + 'px)'; } catch (e) { }
+  x.drawImage(c, 0, 0); x.filter = 'none'; x.globalCompositeOperation = 'source-in'; x.fillStyle = '#0a0812'; x.fillRect(0, 0, sc.width, sc.height);
+  SIL.set(c, sc); return sc;
+}
+function castShadow(sh, ch, lights, skip) {
+  let best = null, bw = .08;
+  for (const L of lights) {
+    if (L === skip || L.d === 0) continue;
+    const dx = ch.x - L.x, dy = (ch.y + ch.h * .55) - L.y, dist = Math.hypot(dx, dy);
+    if (dist > L.r * 1.25) continue;
+    if (L.fl) { const nd = (dx * L.dx + dy * L.dy) / (dist || 1); if (nd < L.cut - .08) continue; }
+    const w = L.i * (1 - dist / (L.r * 1.25)) * (L.fl ? 1.5 : 1);
+    if (w > bw) { bw = w; best = L; }
+  }
+  if (!best || !ch.vis) { sh.vis = false; return; }
+  const dx = ch.x - best.x, near = clamp(1 - Math.abs(dx) / (best.r * 1.1), 0, 1);
+  const k = 1.15 + near * (best.fl ? 1.3 : .9);                      // closer to the light, bigger the shadow
+  sh.vis = true; sh.tex = silOf(ch.tex); sh.flip = ch.flip;
+  sh.x = best.x + dx * k * (best.fl ? 1.15 : 1.05); sh.y = ch.y + (best.fl ? Math.max(0, (best.y - ch.y) * .15) : 0);
+  sh.w = ch.w * k; sh.h = ch.h * k * (best.fl ? .95 : 1.08);
+  sh.rot = clamp(-Math.atan2(dx, (best.y - ch.y) + 260) * .55, -.5, .5);
+  sh.alpha = clamp(.22 + bw * .8, 0, .78); sh.par = ch.par; sh.group = ch.group;
+}
 function frameStreet(dt, lights) {
   const t = G.t, P = PL, playing = G.mode !== 'title';
   // windows
@@ -2853,6 +2887,11 @@ function frameStreet(dt, lights) {
     ds.s.tex = d.down ? ART.D.down[0] : d.state === 'run' ? ART.D.run[Math.floor(t * 12) % ART.D.run.length] : ART.D.sit[Math.floor(t * 2) % 2];
     if (d.down && MR() < dt) emitStreet('z', d.x + 10, 40);
   });
+  { let n = 0; const SH = S.shadows, cast = (ch, skip) => { if (n < SH.length) castShadow(SH[n++], ch, lights, skip); };
+    if (G.mode !== 'title') cast(S.zomb);
+    S.patrols.forEach((ps, k) => { if (ps.s.vis) cast(ps.s, lights.find(L => L.fl && Math.abs(L.x - G.patrols[k].ox) < 1 && Math.abs(L.y - G.patrols[k].oy) < 1)); });
+    S.dogs.forEach(ds => { if (ds.s.vis) cast(ds.s); });
+    for (; n < SH.length; n++) SH[n].vis = false; }
   updStreetParts(dt, lights);
 }
 function emitStreet(kind, x, y) {

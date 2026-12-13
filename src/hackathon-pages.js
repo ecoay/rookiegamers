@@ -32,12 +32,15 @@ function ago(t, n = Date.now()) {
 const left = ms => { const m = Math.max(0, Math.floor(ms / 60000)), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
   return d ? `${d}d ${h}h` : `${h}h ${m % 60}m`; };
 
-// What a hackathon is called by length: "48h jam", "7-day jam".
+// What a hackathon is called by length: "48h jam", "5-day jam". The jam runs until entries close;
+// the voting that follows is its own period ("7 days of voting").
+const span = ms => { const hrs = Math.round(ms / 3600e3); return hrs <= 96 ? [`${hrs}h`, `${hrs} hour`, `${hrs} hours`] : [`${Math.round(hrs / 24)}-day`, `${Math.round(hrs / 24)} day`, `${Math.round(hrs / 24)} days`]; };
 function length(h) {
   const end = h.submit_close || h.vote_close, start = h.vote_open || h.created_at;
   if (!start || !end || end <= start) return null;
-  const hrs = Math.round((end - start) / 3600e3);
-  return hrs <= 96 ? { short: `${hrs}h jam`, big: `${hrs} hour jam` } : { short: `${Math.round(hrs / 24)}-day jam`, big: `${Math.round(hrs / 24)} day jam` };
+  const [s, b] = span(end - start);
+  const vote = h.submit_close && h.vote_close > h.submit_close ? `${span(h.vote_close - h.submit_close)[2]} of voting` : '';
+  return { short: `${s} jam`, big: `${b} jam`, vote };
 }
 const STATE = { upcoming: ['Soon', 'soon'], voting: ['Open', 'open'], closed: ['Closed', 'closed'] };
 
@@ -147,7 +150,7 @@ function clock(h, n) {
   const subOpen = p !== 'closed' && h.submit_close && n < h.submit_close;
   const until = p === 'upcoming' ? h.vote_open : h.vote_close;
   const label = p === 'upcoming' ? 'Starts in' : p === 'voting' ? 'Voting ends in' : 'Voting closed';
-  return `<a class="clock" href="/hackathon/${esc(h.slug)}"><span class="tape">${SVG.clock}<b>${esc(L ? L.big : 'Game jam')}</b></span>
+  return `<a class="clock" href="/hackathon/${esc(h.slug)}"><span class="tape">${SVG.clock}<b>${esc(L ? L.big + (L.vote ? ' + ' + L.vote : '') : 'Game jam')}</b></span>
 ${subOpen ? `<span class="ends"><span>${icon('upload')}</span><span><small>Entries close in</small><b data-until="${h.submit_close}">${left(h.submit_close - n)}</b></span></span>` : ''}
 <span class="ends${subOpen ? ' two' : ''}">${icon('flame')}<span><small>${label}</small>${until && p !== 'closed' ? `<b data-until="${until}">${left(until - n)}</b>` : `<b class="sm">${p === 'closed' ? 'Results are in' : 'No end date'}</b>`}</span></span><span class="cn">${esc(h.title)}</span></a>`;
 }
@@ -207,7 +210,7 @@ export async function hackathonsPage(DB, req) {
     DB.prepare('SELECT COUNT(*) AS n FROM hackathon_votes WHERE player_id = ?').bind(me.id).first()]) : null;
   const chCard = h => { const p = phase(h, n), [sl, sc] = STATE[p], L = length(h), first = ents.find(e => e.hackathon === h.slug);
     return `<article class="ch" data-votes="${h.votes}" data-new="${h.created_at}" data-close="${p === 'closed' ? 9e15 : h.vote_close || 8e15}"><a class="chart" href="/hackathon/${esc(h.slug)}" style="--c:${hex(first?.color)}">${first && coverSrc(first) ? `<img src="${esc(sizedSrc(coverSrc(first), 640))}" alt="" loading="lazy">` : `<span class="poster">${esc(h.title)}</span>`}</a>
-<div class="chb"><h3>${esc(h.title)}</h3><p>${esc((h.blurb || '').split('\n')[0] || 'Make something weird.')}</p><div class="pills">${L ? `<span class="pill-g">${SVG.bolt}${esc(L.short)}</span>` : ''}<span class="pill-s ${sc}">${sl}</span>${h.prize ? `<span class="pill-p">${esc(h.prize)}</span>` : ''}</div>${p !== 'closed' && dateLine(h) ? `<p class="dates">${dateLine(h)}</p>` : ''}
+<div class="chb"><h3>${esc(h.title)}</h3><p>${esc((h.blurb || '').split('\n')[0] || 'Make something weird.')}</p><div class="pills">${L ? `<span class="pill-g">${SVG.bolt}${esc(L.short)}</span>${L.vote ? `<span class="pill-g">${icon('star')}${esc(L.vote)}</span>` : ''}` : ''}<span class="pill-s ${sc}">${sl}</span>${h.prize ? `<span class="pill-p">${esc(h.prize)}</span>` : ''}</div>${p !== 'closed' && dateLine(h) ? `<p class="dates">${dateLine(h)}</p>` : ''}
 <div class="chf"><span class="st">${icon('cube')}${plural(h.entries, 'entry', 'entries')}</span><a class="b lime sm" href="/hackathon/${esc(h.slug)}"><span>View hackathon</span>${icon('chev', 'sm')}</a></div></div></article>`; };
   const sorted = [...hacks].sort((a, b) => b.votes - a.votes || (b.last || 0) - (a.last || 0));
   const body = `<div class="hkgrid"><div class="hkmain">
@@ -251,7 +254,7 @@ export async function hackathonPage(DB, req, slug, isAdmin) {
 <p class="crumb"><a href="/hackathons">${icon('chev', 'sm back')}All hackathons</a></p>
 <section class="hero2 one"><div class="ht">${h.published ? '' : h.review === 'pending' ? '<p class="note err">Waiting for review: only you and the RookieGamers team can see this page.</p>' : h.review === 'rejected' ? `<p class="note err">Not approved${h.review_note ? `: ${esc(h.review_note)}` : '.'}</p>` : '<p class="note err">Not published: only admins can see this page.</p>'}<h1>${esc(h.title)}</h1>
 ${h.blurb ? `<p class="about">${esc(h.blurb)}</p>` : ''}
-<div class="pills">${length(h) ? `<span class="pill-g">${SVG.bolt}${esc(length(h).short)}</span>` : ''}<span class="pill-s ${STATE[p][1]}">${STATE[p][0]}</span>${p !== 'closed' ? `<span class="pill-s ${submissionsOpen(h, n) ? 'open' : 'closed'}">${submissionsOpen(h, n) ? 'Entries open' : 'Entries closed'}</span>` : ''}${h.prize ? `<span class="pill-p">Prize: ${esc(h.prize)}</span>` : ''}</div>
+<div class="pills">${length(h) ? `<span class="pill-g">${SVG.bolt}${esc(length(h).short)}</span>${length(h).vote ? `<span class="pill-g">${icon('star')}${esc(length(h).vote)}</span>` : ''}` : ''}<span class="pill-s ${STATE[p][1]}">${STATE[p][0]}</span>${p !== 'closed' ? `<span class="pill-s ${submissionsOpen(h, n) ? 'open' : 'closed'}">${submissionsOpen(h, n) ? 'Entries open' : 'Entries closed'}</span>` : ''}${h.prize ? `<span class="pill-p">Prize: ${esc(h.prize)}</span>` : ''}</div>
 ${dateLine(h) ? `<p class="dates">${dateLine(h)}</p>` : ''}
 <div class="cta2"><a class="b lime big" href="#entries">${icon('pad')}<span>Play the entries</span></a>${!h.published || !submissionsOpen(h, n) ? '' : !me ? `<a class="b out big" href="/signin?next=${encodeURIComponent('/hackathon/' + slug)}">${icon('plus')}<span>Enter your game</span></a>` : canEnter.length ? `<button class="b out big" type="button" data-open="enterDlg">${icon('plus')}<span>Enter your game</span></button>` : `<a class="b out big" href="/dev">${icon('plus')}<span>${myGames.length ? 'Make another game' : 'Make a game to enter'}</span></a>`}</div>
 ${waitingMine.length ? `<p class="waitn">Waiting for approval: ${waitingMine.map(g => `<b>${esc(g.title)}</b>`).join(', ')}</p>` : ''}</div>

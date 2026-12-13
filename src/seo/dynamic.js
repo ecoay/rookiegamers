@@ -6,7 +6,7 @@ import { ORG } from './copy.js';
 import { safeJSON } from '../db.js';
 
 // Public pages that are always in the sitemap. Live games are added from D1.
-export const STATIC_PATHS = ['/', '/about', '/creators', '/ai', '/faq', '/dev', '/docs', '/hall-of-fame', '/shop', '/privacy', '/terms', '/data-deletion'];
+export const STATIC_PATHS = ['/', '/about', '/creators', '/ai', '/faq', '/dev', '/docs', '/hall-of-fame', '/studios', '/shop', '/privacy', '/terms', '/data-deletion'];
 
 const xmlEsc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 const day = t => new Date(t).toISOString().slice(0, 10);

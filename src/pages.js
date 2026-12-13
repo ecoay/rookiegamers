@@ -33,7 +33,7 @@ const gemCount = n => `<span class="gems" title="Gems">${GEM}${Number(n || 0).to
 export function layout({ title, titleFull, desc, me, active, body, url, scripts = '', og = {}, canonicalPath, jsonld, robots, analytics = true }) {
   const t = titleFull || (title ? `${title} · RookieGamers` : 'RookieGamers · free web games, one account');
   const ogTitle = og.title || t, ogDesc = og.desc || desc || 'Play free web games from indie developers, with one account, one level and one Hall of Fame across every game.';
-  const nav = [['/', 'Games'], ['/hall-of-fame', 'Hall of Fame'], ['/hackathons', 'Hackathons'], ['/shop', 'Diamond Shop'], ['/dev', 'Publish'], ['/docs', 'SDK']];
+  const nav = [['/', 'Games'], ['/studios', 'Studios'], ['/hall-of-fame', 'Hall of Fame'], ['/hackathons', 'Hackathons'], ['/shop', 'Diamond Shop'], ['/dev', 'Publish'], ['/docs', 'SDK']];
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(t)}</title><meta name="description" content="${esc(desc || 'Play free web games from indie developers, with one account, one level and one Hall of Fame across every game.')}"><meta name="google-adsense-account" content="ca-pub-8081136929405133"><meta name="google-site-verification" content="OSHWSdXxLLrQTk12-QAup0nc3IHfnccGLamcxk2hDng"><meta name="impact-site-verification" value="c1bf013b-98e9-4301-81d1-32679b2d3b60">${analytics === false ? '' : GA4_HEAD}
 ${robots ? `<meta name="robots" content="${esc(robots)}">` : ''}
@@ -79,7 +79,14 @@ async function home(DB, req, env) {
   const [me, games, studios] = await Promise.all([viewer(DB, req), frontPage(DB), listStudios(DB, null, true)]);
   const byStudio = Object.fromEntries(studios.map(st => [st.slug, st]));
   for (const g of games) g.studioInfo = byStudio[g.studio] || null;
-  return html(homePage({ me, games, site: siteURL(env) }));
+  // Jump back in: the player's most recently played live games, newest first, with their time played.
+  let recent = [];
+  if (me) {
+    const rows = (await DB.prepare('SELECT game, SUM(ms) AS ms, MAX(last_at) AS last FROM plays WHERE player_id = ? GROUP BY game ORDER BY last DESC LIMIT 24').bind(me.id).all()).results;
+    const bySlug = Object.fromEntries(games.map(g => [g.slug, g]));
+    recent = rows.filter(r => bySlug[r.game]).slice(0, 12).map(r => ({ ...bySlug[r.game], myMs: r.ms }));
+  }
+  return html(homePage({ me, games, site: siteURL(env), recent }));
 }
 
 function frameFor(env, g, url) {
@@ -236,6 +243,26 @@ ${team.length ? `<h2>Team</h2><div class="steam">${team.map(t => `<a class="smem
   // On the studio's own domain, relative links and files (site.css, /play/...) load from RookieGamers.
   if (onDomain) out = out.replace('<head>', `<head><base href="${esc(siteURL(env))}/">`);
   return html(out);
+}
+
+// /studios: every studio, with its icon, bio, game count and covers. Sorted by plays in the last 30
+// days; Newest and A to Z sort in the browser. Studios with no live game yet are listed last.
+async function studiosPage(DB, req, env) {
+  const [me, games, rows] = await Promise.all([viewer(DB, req), frontPage(DB), DB.prepare('SELECT * FROM studios').all()]);
+  const list = rows.results.map(r => {
+    const st = studioView(r), mine = games.filter(g => g.studio === st.slug);
+    return { ...st, created: r.created_at || 0, games: mine, plays: mine.reduce((n, g) => n + (g.stats?.plays || 0), 0) };
+  }).sort((a, b) => (b.games.length > 0) - (a.games.length > 0) || b.plays - a.plays || a.name.localeCompare(b.name));
+  const cardHTML = st => `<a class="scard" href="/studio/${esc(st.slug)}" data-plays="${st.plays}" data-new="${st.created}" data-name="${esc(st.name.toLowerCase())}">
+<span class="scard-h">${studioLogo(st)}<span><b>${esc(st.name)}</b><small class="muted">${st.games.length === 1 ? '1 game' : `${st.games.length} games`}${st.plays ? ` · ${st.plays.toLocaleString('en-US')} plays this month` : ''}</small></span></span>
+<span class="scard-bio${st.bio ? '' : ' muted'}">${esc((st.bio || '').split('\n')[0] || `${st.name} hasn't written a bio yet. Their games do the talking.`)}</span>
+${st.games.length ? `<span class="scard-covers">${st.games.slice(0, 3).map(g => { const c = coverSrc(g); return `<span style="--c:${esc(/^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#8f6bff')}">${c ? `<img src="${esc(sizedSrc(c, 320))}" alt="" loading="lazy">` : esc(g.title)}</span>`; }).join('')}</span>` : ''}</a>`;
+  const body = `<h1>Studios</h1><p class="lede">The people behind the games. Find a studio, see everything they've made, and meet the team.</p>
+<div class="ssort" role="group" aria-label="Sort studios"><button class="btn ghost small" type="button" data-sort="plays" aria-pressed="true">Most played</button><button class="btn ghost small" type="button" data-sort="new" aria-pressed="false">Newest</button><button class="btn ghost small" type="button" data-sort="name" aria-pressed="false">A to Z</button></div>
+<div class="sdir" id="sdir">${list.map(cardHTML).join('')}</div>
+<div class="panel sinvite"><h2>Make a game? Give your studio a page.</h2><p class="muted">Add a name, icon, bio and team on the Publish page, then pick the studio on each game. It shows up here and on every game page.</p><a class="btn" href="/dev">Set up your studio</a></div>`;
+  const script = `<script>(()=>{const box=document.getElementById('sdir'),bs=[...document.querySelectorAll('[data-sort]')];bs.forEach(b=>b.onclick=()=>{const k=b.dataset.sort;bs.forEach(x=>x.setAttribute('aria-pressed',x===b));[...box.children].sort((x,y)=>k==='name'?x.dataset.name.localeCompare(y.dataset.name):(+y.dataset[k==='new'?'new':'plays'])-(+x.dataset[k==='new'?'new':'plays'])).forEach(c=>box.append(c))})})();</script>`;
+  return html(layout({ title: 'Game studios', desc: 'Indie game studios on RookieGamers: browse by studio, see every game they made, and play free in your browser.', me, active: '/studios', body, url: siteURL(env) + '/studios', canonicalPath: '/studios', scripts: script }));
 }
 
 async function hallOfFame(DB, req, env) {
@@ -702,7 +729,9 @@ if(b.dataset.buy!==undefined)await post('/api/shop/equip',{icon:b.dataset.buy});
 }
 
 function notFound(me, msg = 'Nothing here.') {
-  return html(layout({ me, title: 'Not found', robots: 'noindex', body: `<h1>${esc(msg)}</h1><p class="lede"><a href="/">Find a game to play</a>.</p>` }), 404);
+  return html(layout({ me, title: 'Not found', robots: 'noindex', body: `<div class="lost"><h1>${esc(msg)}</h1><p class="lede">This page wandered off. Search for a game, or jump to one of these.</p>
+<form class="lostq" action="/" method="get" role="search"><input type="search" name="q" placeholder="Search games, creators, tags..." aria-label="Search games"><button class="btn" type="submit">Search</button></form>
+<div class="btns"><a class="btn" href="/">Play games</a><a class="btn ghost" href="/studios">Studios</a><a class="btn ghost" href="/hackathons">Hackathons</a><a class="btn ghost" href="/hall-of-fame">Hall of Fame</a><a class="btn ghost" href="/dev">Publish a game</a></div></div>` }), 404);
 }
 
 // /about, /creators, /ai, /faq: ordinary static pages, copy and JSON-LD from seo/copy.js.
@@ -734,6 +763,7 @@ async function route(path, url, env, DB, req) {
   if ((m = path.match(/^\/play\/([a-z0-9-]{1,32})\/popout\/?$/))) return popout(DB, req, env, url, m[1]);
   if ((m = path.match(/^\/studio\/([a-z0-9-]{1,32})\/?$/)) && STUDIO_SLUG_RE.test(m[1])) return studioPage(DB, req, env, m[1]);
   if (path === '/hall-of-fame') return hallOfFame(DB, req, env);
+  if (path === '/studios' || path === '/studios/' || path === '/studio' || path === '/studio/') return studiosPage(DB, req, env);
   if (path === '/shop') return shopPage(DB, req, env);
   if ((m = path.match(/^\/u\/(p[a-f0-9]{20})$/))) return profilePage(DB, req, env, m[1]);
   if (path === '/signin') return signinPage(DB, env, await viewer(DB, req), url);

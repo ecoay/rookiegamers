@@ -31,6 +31,25 @@
     // Read out by screen readers (role=status) when the filter or search changes.
     const count = $('#count');
     if (count) count.textContent = shown === 1 ? '1 game' : `${shown} games`;
+    sync();
+  }
+
+  // Keep the search, category and play type in the link and the tab title, so Back and shared
+  // links come back to the same list. replaceState: typing doesn't flood the history.
+  const baseTitle = document.title;
+  let ready = false;
+  function sync() {
+    if (!ready) return;
+    const p = new URLSearchParams();
+    if (state.q) p.set('q', state.q);
+    if (state.cat !== 'all') p.set('cat', state.cat);
+    if (state.pt) p.set('pt', state.pt);
+    if (state.fresh) p.set('sort', 'new');
+    const qs = p.toString();
+    history.replaceState(history.state, '', (qs ? '/?' + qs : '/') + location.hash);
+    const chip = $(`.chips [data-cat="${CSS.escape(state.cat)}"]`);
+    const label = state.cat !== 'all' && chip ? chip.textContent.trim() : '';
+    document.title = state.q ? `"${state.q}" · RookieGamers` : label ? `${label} games · RookieGamers` : state.fresh ? 'New games · RookieGamers' : baseTitle;
   }
 
   function setCat(cat) {
@@ -101,10 +120,16 @@
   $('#walletOk')?.addEventListener('click', () => dlg.close());
   dlg?.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 
-  // Deep links from the rail: /?cat=multiplayer and /?sort=new.
+  // Deep links: the rail's /?cat=multiplayer and /?sort=new, and any shared /?q=...&cat=...&pt=...
   const cat = (params.get('cat') || '').toLowerCase();
+  const pq = (params.get('q') || '').slice(0, 80).trim();
+  const ppt = params.get('pt');
+  if (pq && q) { q.value = pq; state.q = pq; }
+  if (ppt && $$('[data-pt]').some(b => b.dataset.pt === ppt)) setPT(ppt);
+  ready = true;
   if (cat && $$('[data-cat]').some(b => b.dataset.cat === cat)) setCat(cat);
   else apply();
+  if (pq || ppt) $('#trending')?.scrollIntoView({ block: 'start' });
   if (cat || state.fresh) {
     for (const a of $$('.rail a')) {
       const h = a.getAttribute('href');

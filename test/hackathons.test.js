@@ -176,3 +176,16 @@ test('hackathons: players pitch hackathons and enter their own games; admins app
   await admin(DB, 'POST', '/' + r2.slug + '/review', { status: 'rejected', note: 'Too close to Tiny Jam' });
   assert.match(await (await go('/hackathon/' + r2.slug, sb)).text(), /Too close to Tiny Jam/);
 });
+
+test('hackathons: jam length counts to entries close, voting shown on its own', async () => {
+  const { DB, t } = await setup();
+  const SITE = 'https://rg.test', env = { DB, SITE_URL: SITE, ASSETS: { fetch: async () => new Response('', { status: 404 }) } };
+  const go = path => worker.fetch(new Request(SITE + path), env, { waitUntil() {} });
+  const d = 86400e3;
+  await admin(DB, 'POST', '', { slug: 'jam', title: 'Jam', voteOpen: t - d, submitClose: t + 4 * d, voteClose: t + 11 * d, published: true });
+  for (const page of [await (await go('/hackathon/jam')).text(), await (await go('/hackathons')).text()]) {
+    assert.match(page, /5-day jam/);
+    assert.match(page, /7 days of voting/);
+    assert.doesNotMatch(page, /12-day jam/);
+  }
+});

@@ -1045,11 +1045,11 @@ function drawZombie(p) {
     x.restore();
   }
   handAt(fh[0], fh[1] + 2, -.4 - sp * .8);
-  // --- neck ---
-  paint(x, { pts: [[hcx - 14, hcy + 46], [hcx - 12, shY + 6], [hcx + 14, shY + 6], [hcx + 16, hcy + 46]], s: false }, skin, { d: 1, ink: 2, lt: [0, -10], rim: 0 });
   // --- the head: sculpted bake when the GPU allows, painted otherwise ---
   const zh = sdfZombieHead(p);
-  if (zh) { x.drawImage(zh, hcx - 80, hcy - 90); return c; }
+  if (zh) { x.drawImage(zh, hcx - 80, hcy - 110); return c; }
+  // --- neck ---
+  paint(x, { pts: [[hcx - 14, hcy + 46], [hcx - 12, shY + 6], [hcx + 14, shY + 6], [hcx + 16, hcy + 46]], s: false }, skin, { d: 1, ink: 2, lt: [0, -10], rim: 0 });
   const j = (a, b) => [hcx + a, hcy + b];
   const skull = { pts: [j(-36, 56), j(-62, 34), j(-72, -2), j(-62, -46), j(-30, -72), j(8, -76), j(44, -62), j(64, -34), j(70, -14), j(64, -4), j(80, 18), j(68, 26), j(68, 36), j(46, 44), j(10, 50)], s: true };
   paint(x, skull, skin, { d: .14, dir: -.6, dj: .5, len: [6, 18], w: [2, 5], lt: [14, -12], ink: 3.2, shade: .42,
@@ -1364,39 +1364,39 @@ function sdfHead(type) {
 const SDF_ZHEAD = SDF_LIB + `
 uniform vec3 uInkC; uniform vec2 uHalf, uOff; uniform float uJaw, uLid, uBrow, uYaw;
 vec3 toL(vec3 w){ w.xy -= uOff; float c = cos(uYaw), s = sin(uYaw); return vec3(dot(w, vec3(s, 0, -c)), w.y, dot(w, vec3(c, 0, s))); }
-const vec3 EC = vec3(.3, .02, .62);
-vec3 jawP(vec3 p){ vec3 h = vec3(0, -.22, -.12); vec3 r = p - h; float a = uJaw * .5, c = cos(a), s = sin(a); r.yz = mat2(c, s, -s, c) * r.yz; return r + h; }
-float tooth(vec3 p, float y, float side, float seed){ float d = 1e5; for (int i = 0; i < 6; i++) { float th = -1. + float(i) * .4; float L = .05 + .03 * fract(sin(float(i) * 7.1 + seed) * 43.);
-    vec3 c = vec3(sin(th) * .3, y + side * L * .6, .3 + cos(th) * .34); d = min(d, sdE(p - c, vec3(.045, L, .035))); } return d; }
+const vec3 EC = vec3(.25, .08, .5);
+vec3 jawP(vec3 p){ vec3 h = vec3(0, -.18, -.1); vec3 r = p - h; float a = uJaw * .45, c = cos(a), s = sin(a); r.yz = mat2(c, s, -s, c) * r.yz; return r + h; }
+float teeth(vec3 p, float y, float side){ float d = 1e5; for (int i = 0; i < 3; i++) { float th = -.35 + float(i) * .35; float L = .06 + .03 * fract(sin(float(i) * 7.1 + side * 3.) * 43.);
+    vec3 c = vec3(sin(th) * .2, y + side * L * .5, .36 + cos(th) * .3); d = min(d, sdE(p - c, vec3(.05, L, .03))); } return d; }
 vec2 map(vec3 wp){
   vec3 p = toL(wp), q = vec3(abs(p.x), p.y, p.z);
-  float d = sdE(p - vec3(0, .3, -.12), vec3(.8, .92, .95));
-  d = smin(d, sdE(p - vec3(0, -.12, .28), vec3(.6, .5, .6)), .3);
-  d = smin(d, sdE(q - vec3(.27, .2 - uBrow * .03, .7), vec3(.3, .09, .13)), .1);
-  d = smin(d, sdE(q - vec3(.44, -.1, .5), vec3(.17, .12, .2)), .12);
-  d = smax(d, -sdE(q - vec3(.5, -.38, .42), vec3(.2, .18, .2)), .1);
-  d = smin(d, sdCap(p, vec3(0, .12, .82), vec3(0, -.12, 1.1), .075), .12);
-  d = smin(d, sdE(p - vec3(0, -.2, 1.08), vec3(.09, .1, .1)), .08);
-  d = smin(d, sdE(q - vec3(.8, .02, -.12), vec3(.08, .2, .14)), .07);
-  d = smax(d, -(length(q - vec3(.3, .03, .75)) - .17), .08);
-  float cav = sdE(p - vec3(0, -.4, .5), vec3(.36, .1 + uJaw * .12, .42));
+  // round cranium, soft long face, droopy jowls
+  float d = sdE(p - vec3(0, .34, -.1), vec3(.7, .74, .76));
+  d = smin(d, sdE(p - vec3(0, -.04, .22), vec3(.56, .56, .5)), .32);
+  d = smin(d, sdE(q - vec3(.38, -.3, .26), vec3(.2, .22, .22)), .16);
+  d = smin(d, sdE(q - vec3(.25, .27 - uBrow * .03, .56), vec3(.24, .07, .12)), .08);
+  d = smin(d, sdCap(p, vec3(0, .14, .66), vec3(0, -.04, .84), .06), .1);
+  d = smin(d, sdE(p - vec3(0, -.07, .84), vec3(.1, .085, .09)), .07);
+  d = smin(d, sdE(q - vec3(.25, -.13, .56), vec3(.15, .05, .08)), .05);
+  d = smin(d, sdE(q - vec3(.68, .06, -.08), vec3(.07, .17, .12)), .06);
+  d = smax(d, -(length(q - vec3(.25, .08, .6)) - .17), .06);
+  float cav = sdE(p - vec3(0, -.34, .46), vec3(.27, .06 + uJaw * .14, .3));
   float d0 = d; d = smax(d, -cav, .03);
   vec2 r = vec2(d, -cav > d0 - .01 ? 6. : 1.);
-  r = U(r, length(q - EC) - .15, 2.);
-  // heavy lids: a shell over the eyeball, cut where the squint stops
-  float lid = smax(length(q - EC) - .158, -((q - EC).y - (.11 - uLid * .17)), .01);
+  r = U(r, length(q - EC) - .19, 2.);
+  float lid = smax(length(q - EC) - .205, -((q - EC).y - (.15 - uLid * .2)), .01);
   r = U(r, lid, 7.);
-  r = U(r, tooth(p, -.31, -1., 1.), 4.);
-  // the jaw
+  r = U(r, teeth(p, -.29, -1.), 4.);
   vec3 j = jawP(p), jq = vec3(abs(j.x), j.y, j.z);
-  float jd = smin(sdE(j - vec3(0, -.56, .38), vec3(.42, .15, .42)), sdE(jq - vec3(.38, -.42, .05), vec3(.14, .2, .28)), .15);
-  jd = smin(jd, sdE(j - vec3(0, -.62, .64), vec3(.18, .12, .14)), .1);
+  float jd = smin(sdE(j - vec3(0, -.47, .32), vec3(.34, .12, .34)), sdE(jq - vec3(.32, -.36, .05), vec3(.13, .17, .24)), .14);
+  jd = smin(jd, sdE(j - vec3(0, -.5, .52), vec3(.15, .1, .12)), .08);
   r = U(r, jd, 1.5);
-  r = U(r, tooth(j, -.45, 1., 9.), 4.);
-  r = U(r, sdE(j - vec3(0, -.48, .45), vec3(.2, .06, .28)), 5.);
-  // a few wisps of hair
-  for (int i = 0; i < 5; i++) { float fi = float(i); vec3 a = vec3(-.3 + fi * .15, 1.1 - abs(fi - 2.) * .05, -.25 + fi * .04);
-    r = U(r, sdCap(p, a, a + vec3(.05 - fi * .03, .22, -.1), .012), 3.); }
+  r = U(r, teeth(j, -.4, 1.), 4.);
+  r = U(r, sdE(j - vec3(0, -.42, .36), vec3(.17, .05, .22)), 5.);
+  r = U(r, smin(sdCap(p, vec3(0, -.3, -.08), vec3(0, -1.3, -.02), .17), 1e5, .1), 1.);
+  // a limp tuft of hair
+  for (int i = 0; i < 6; i++) { float fi = float(i); vec3 a = vec3(-.18 + fi * .07, 1.06 - abs(fi - 2.5) * .02, -.05 + fi * .02);
+    r = U(r, sdCap(p, a, a + vec3(.08 - fi * .015, .09, .07 + .015 * fi), .02 - fi * .002), 3.); }
   return r;
 }
 vec3 nrm(vec3 p){ const vec2 e = vec2(.0015, -.0015);
@@ -1413,17 +1413,17 @@ void main(){
   float m = h.y, spec = .1, rough = 20., sss = 0.;
   vec3 skin = lin(vec3(.64, .7, .57)), alb;
   if (m < 1.7) { alb = skin; sss = .6;
-    vec3 c = q - vec3(.3, .03, .7); alb *= mix(vec3(1), vec3(.7, .55, .78), .5 * exp(-14. * dot(c, c)));
-    c = q - vec3(.48, -.38, .45); alb *= mix(vec3(1), vec3(.7, .68, .8), .6 * exp(-14. * dot(c, c)));
-    alb *= .88 + .2 * noise(lp * 9.);
-    alb = mix(alb, lin(vec3(.4, .48, .3)), .35 * smoothstep(.55, .75, noise(lp * 5. + 3.)));
+    vec3 c = q - vec3(.25, -.1, .58); alb *= mix(vec3(1), vec3(.75, .6, .82), .55 * exp(-60. * dot(c, c)));
+    c = q - vec3(.4, -.3, .4); alb *= mix(vec3(1), vec3(.7, .68, .8), .6 * exp(-14. * dot(c, c)));
+    alb *= .95 + .08 * noise(lp * 4.);
+    alb = mix(alb, lin(vec3(.5, .58, .42)), .15 * smoothstep(.55, .75, noise(lp * 3. + 3.)));
     float sl = lp.z + .05 - .12 * lp.x;
     if (lp.y > .55 && abs(sl) < .014) alb = ink;
     if (lp.y > .6 && abs(sl) < .045 && abs(fract((lp.x + 1.) * 7.) - .5) < .07) alb = ink;
     if (m > 1.2) alb *= vec3(.95, 1., .95);
   } else if (m < 2.5) { vec3 e = normalize(q - EC); float c = dot(e, normalize(vec3(.1, -.05, 1.)));
     alb = lin(vec3(.94, .9, .7)); alb = mix(alb, lin(vec3(.8, .35, .35)), smoothstep(.3, -.3, c) * .6);
-    if (c > .9) alb = lin(vec3(.12, .1, .1)); spec = 1.6; rough = 220.;
+    if (c > .82) alb = lin(vec3(.62, .55, .2)) * (.6 + .6 * noise(e * 40.)); if (c > .93) alb = vec3(.01); spec = 2.; rough = 260.;
   } else if (m < 3.5) { alb = ink;
   } else if (m < 4.5) { alb = lin(vec3(.86, .8, .58)) * (.8 + .3 * noise(lp * 30.)); spec = .5; rough = 60.;
   } else if (m < 5.5) { alb = lin(vec3(.72, .34, .4)); spec = .6; rough = 50.;
@@ -1452,8 +1452,8 @@ function sdfZombieHead(p) {
   const jaw = Math.round((p.jaw || 0) * 10) / 10, lid = p.hurt ? 1 : Math.min(1, .35 + (p.squint || 0) * .55), brow = p.brow || 0;
   const key = jaw + ',' + lid + ',' + brow;
   if (key in _zhCache) return _zhCache[key];
-  return _zhCache[key] = SDF.bake('zhead', SDF_ZHEAD, 170, 190, {
-    uHalf: [85 / 72, 95 / 72], uOff: [-5 / 72, 5 / 72], uJaw: jaw, uLid: lid, uBrow: brow, uYaw: .42, uInkC: rgb3('#17121d') }, 3);
+  return _zhCache[key] = SDF.bake('zhead', SDF_ZHEAD, 170, 210, {
+    uHalf: [85 / 78, 105 / 78], uOff: [-5 / 78, -22 / 78], uJaw: jaw, uLid: lid, uBrow: brow, uYaw: 1.0, uInkC: rgb3('#17121d') }, 3);
 }
 
 /* =====================================================================

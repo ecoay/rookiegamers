@@ -116,9 +116,16 @@ async function adminRoute(DB, method, [slug, sub, id], b, url) {
   }
   // An entry a developer sent in: approve it, or reject (removes the request).
   if (sub === 'entries' && id && method === 'POST') {
-    if (b.status === 'approved') await DB.prepare("UPDATE hackathon_entries SET status = 'approved', added_at = ? WHERE hackathon = ? AND game = ?").bind(now(), slug, id).run();
+    if (b.status === 'approved') await DB.batch([DB.prepare("UPDATE hackathon_entries SET status = 'approved', added_at = ? WHERE hackathon = ? AND game = ?").bind(now(), slug, id), leaveMainReview(DB, id)]);
     else if (b.status === 'rejected') await DB.prepare("DELETE FROM hackathon_entries WHERE hackathon = ? AND game = ? AND status != 'approved'").bind(slug, id).run();
     else return { status: 400, error: 'Approve or reject.' };
+    return { ok: true };
+  }
+  // From the main review queue: approve a game for this hackathon only (not the main site).
+  if (sub === 'add' && id && method === 'POST') {
+    const g = await DB.prepare('SELECT slug, owner_id FROM games WHERE slug = ?').bind(id).first();
+    if (!g) return { status: 404, error: 'Unknown game.' };
+    await DB.batch([DB.prepare("INSERT INTO hackathon_entries (hackathon, game, added_at, status, submitted_by) VALUES (?, ?, ?, 'approved', ?) ON CONFLICT (hackathon, game) DO UPDATE SET status = 'approved'").bind(slug, g.slug, now(), g.owner_id || null), leaveMainReview(DB, g.slug)]);
     return { ok: true };
   }
   if (sub === 'judges' && method === 'POST') {
@@ -203,6 +210,15 @@ export async function enterGame(DB, pid, slug, b) {
   return { status: 200, ok: true, pending: true };
 }
 
+// Hackathons a developer can enter a game into right now.
+export async function openHackathons(DB, t = now()) {
+  return (await DB.prepare('SELECT * FROM hackathons WHERE published = 1 ORDER BY vote_close').all()).results.filter(h => submissionsOpen(h, t));
+}
+
+// A game going into a hackathon leaves the main-site review queue: it stays off the catalog and
+// plays from the hackathon. The admin can publish it to the main site later (after voting).
+const leaveMainReview = (DB, game) => DB.prepare("UPDATE games SET review = NULL, review_version = NULL, review_note = NULL WHERE slug = ? AND live = 0 AND review = 'pending'").bind(game);
+
 // /api/hackathons (propose), /api/hackathons/<slug>/vote and /api/hackathons/<slug>/enter.
 export async function hackathonPlayerApi(req, DB, path) {
   const res = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
@@ -274,8 +290,13 @@ ${ents.map(e => `<div class="panel q hk-eq" data-hk="${esc(e.hackathon)}" data-g
 <div class="acts">${e.live ? `<a class="btn ghost" href="/play/${esc(e.game)}" target="_blank">Play it</a>` : e.kind === 'linked' && /^https:\/\//.test(e.url || '') ? `<a class="btn ghost" href="${esc(e.url)}" target="_blank" rel="noopener">Play it</a>` : '<span class="muted small">Uploaded build: playable here once approved</span>'}<button class="btn" type="button" data-review="approved">Approve</button><button class="btn ghost" type="button" data-review="rejected">Reject</button><span class="msg"></span></div></div>`).join('')}`;
 }
 
+// The "Approve for hackathon" control on a main review-queue item.
+export const hackApproveControl = open => open.length ? `<div class="acts hk-add"><select aria-label="Hackathon">${open.map(h => `<option value="${esc(h.slug)}">${esc(h.title)}</option>`).join('')}</select><button class="btn" type="button" data-hk-add>Approve for hackathon only</button><span class="muted small">Stays off the main site; publish it after voting.</span></div>` : '';
+
 // Needs helpersJS (api, say) first. Dates are typed in the admin's own time zone.
-export const HACK_ADMIN_JS = `document.querySelectorAll('.hk-q,.hk-eq').forEach(q=>q.querySelectorAll('[data-review]').forEach(b=>b.onclick=async()=>{const m=q.querySelector('.msg'),st=b.dataset.review,i=q.querySelector('input');say(m,'Working...');
+export const HACK_ADMIN_JS = `document.querySelectorAll('[data-hk-add]').forEach(b=>b.onclick=async()=>{const q=b.closest('[data-slug]'),m=q.querySelector('.msg'),hk=b.parentNode.querySelector('select').value;say(m,'Working...');
+ try{await api('POST','/hackathons/'+hk+'/add/'+q.dataset.slug,{});location.reload()}catch(err){say(m,err.message,1)}});
+document.querySelectorAll('.hk-q,.hk-eq').forEach(q=>q.querySelectorAll('[data-review]').forEach(b=>b.onclick=async()=>{const m=q.querySelector('.msg'),st=b.dataset.review,i=q.querySelector('input');say(m,'Working...');
  try{await api('POST','/hackathons/'+q.dataset.hk+(q.dataset.game?'/entries/'+q.dataset.game:'/review'),{status:st,note:i?i.value:''});location.reload()}catch(err){say(m,err.message,1)}}));
 document.querySelectorAll('.hk-form').forEach(d=>{const slug=d.dataset.hk,f=d.querySelector('form'),msg=f.querySelector('.msg');
  const pad=n=>String(n).padStart(2,'0'),loc=ms=>{const t=new Date(+ms);return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate())};

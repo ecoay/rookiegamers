@@ -75,6 +75,18 @@
     try { await api('POST', '/games/' + b.dataset.unpub + '/unpublish', {}); location.reload(); } catch (err) { say(msgOf(b), err.message, 1); }
   });
 
+  // Enter a hackathon (stays off the main site).
+  $$('[data-hk-enter]').forEach(b => b.onclick = async () => {
+    const m = msgOf(b), hk = $('[data-hk-for="' + b.dataset.hkEnter + '"]').value; b.disabled = true; say(m, 'Entering...');
+    try {
+      const r = await fetch('/api/hackathons/' + hk + '/enter', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ game: b.dataset.hkEnter }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'That did not work.');
+      say(m, 'Sent. It shows in the hackathon once it is approved.'); setTimeout(() => { location.hash = 'g=' + b.dataset.hkEnter; location.reload(); }, 1500); return;
+    } catch (err) { say(m, err.message, 1); }
+    b.disabled = false;
+  });
+
   // Studio per game.
   $$('[data-studio-for]').forEach(sel => sel.onchange = async () => {
     try { await api('PATCH', '/games/' + sel.dataset.studioFor, { studio: sel.value || null }); location.reload(); } catch (err) { alert(err.message); }

@@ -170,6 +170,7 @@ async function handle(req, env, ctx) {
 
     if (path === '/hackathons') return await hackathonsPage(DB, req);
     if ((m = path.match(/^\/hackathon\/([a-z0-9-]{1,32})\/?$/)) && HACK_SLUG_RE.test(m[1])) { const r = await hackathonPage(DB, req, m[1], pid => isAdmin(env, pid)); if (r) return r; }
+    if ((m = path.match(/^\/hackathon\/([a-z0-9-]{1,32})\/e\/([a-z0-9-]{1,64})\/?$/)) && HACK_SLUG_RE.test(m[1])) { const r = await hackathonPage(DB, req, m[1], pid => isAdmin(env, pid), m[2]); if (r) return r; }
     const mp = await moneyPage(path, url, env, DB, req);
     if (mp) return mp;
     const res = await page(path, url, env, DB, req);

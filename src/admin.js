@@ -2,7 +2,7 @@ import { sessionPlayer } from './auth.js';
 import { coverSrc } from './db.js';
 import { devGameView, reviewQueue, listStudios } from './dev.js';
 import { layout, html, esc, viewer } from './pages.js';
-import { adminHackathonsSection, adminHackathonQueue, HACK_ADMIN_JS } from './hackathons.js';
+import { adminHackathonsSection, adminHackathonQueue, HACK_ADMIN_JS, openHackathons, hackApproveControl } from './hackathons.js';
 
 // The admin page (/admin): the portal owner edits any game, uploads covers, publishes and
 // features games, works the first-game review queue and makes developer invites, all while signed
@@ -134,13 +134,13 @@ export async function adminPage(DB, env, req) {
   const me = await viewer(DB, req);
   if (!me) return Response.redirect(new URL('/signin?next=/admin', req.url).href, 302);
   if (!isAdmin(env, me.id)) return html(layout({ title: 'Admin', me, robots: 'noindex', body: '<h1>Admin</h1><p class="lede">This page is for the RookieGamers team.</p>', analytics: false }), 403);
-  const [queue, games, studios] = await Promise.all([reviewQueue(DB, env), DB.prepare('SELECT * FROM games ORDER BY live DESC, featured_at IS NULL, title').all().then(r => r.results), listStudios(DB, null, true)]);
+  const [queue, games, studios, openHacks] = await Promise.all([reviewQueue(DB, env), DB.prepare('SELECT * FROM games ORDER BY live DESC, featured_at IS NULL, title').all().then(r => r.results), listStudios(DB, null, true), openHackathons(DB)]);
   const body = `${ADMIN_CSS}
 <h1>Admin</h1><p class="lede">Edit any game, upload covers, publish and feature games, run hackathons, review first games and invite developers.</p>
-<h2>Review queue</h2>${queue.length ? queue.map(q => `<div class="panel q" data-slug="${esc(q.slug)}"><b>${esc(q.title)}</b> <span class="muted">${esc(q.slug)} · ${esc(q.kind)} · by ${esc(q.developer)}${q.ownerEmail ? ` (${esc(q.ownerEmail)})` : ''} · sent ${ago(q.submittedAt)}</span>
+<h2>Review queue</h2><p class="muted">Approve puts a game on the main site. Approve for hackathon only keeps it off the main site and plays it from the hackathon.</p>${queue.length ? queue.map(q => `<div class="panel q" data-slug="${esc(q.slug)}"><b>${esc(q.title)}</b> <span class="muted">${esc(q.slug)} · ${esc(q.kind)} · by ${esc(q.developer)}${q.ownerEmail ? ` (${esc(q.ownerEmail)})` : ''} · sent ${ago(q.submittedAt)}</span>
 <p>${esc(q.blurb)}</p>${(q.warnings || []).map(w => `<p class="note">${esc(w)}</p>`).join('')}
 <p>${q.previewUrl ? `<a href="${esc(q.previewUrl)}" target="_blank" rel="noopener">Play build ${esc(q.version)}</a>` : q.url ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">Open ${esc(q.url)}</a>` : ''}</p>
-<div class="acts"><button class="btn" type="button" data-review="approved">Approve</button><input placeholder="Why it isn't approved (the developer sees this)" aria-label="Reason"><button class="btn ghost" type="button" data-review="rejected">Reject</button><span class="msg"></span></div></div>`).join('') : '<p class="muted">Nothing waiting. A new developer\'s first game shows up here when they publish it.</p>'}
+<div class="acts"><button class="btn" type="button" data-review="approved">Approve</button><input placeholder="Why it isn't approved (the developer sees this)" aria-label="Reason"><button class="btn ghost" type="button" data-review="rejected">Reject</button><span class="msg"></span></div>${hackApproveControl(openHacks)}</div>`).join('') : '<p class="muted">Nothing waiting. A new developer\'s first game shows up here when they publish it.</p>'}
 ${await adminHackathonQueue(DB)}
 <h2>Games</h2>${games.map(g => gameForm(g, studios)).join('')}
 ${await adminHackathonsSection(DB, games)}

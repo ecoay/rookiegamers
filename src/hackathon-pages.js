@@ -93,15 +93,16 @@ function playCard(e, h, { vote = false, me = null, showHack = false } = {}) {
 <p>${esc(e.blurb || 'A hackathon entry.')}</p>${e.tagList.length ? `<div class="tags">${e.tagList.slice(0, 3).map(t => `<span>${esc(String(t).replace(/\b\w/g, m => m.toUpperCase()))}</span>`).join('')}</div>` : ''}</div>
 <div class="pca">${e.live || h.keep_open || p !== 'closed' ? `<a class="b lime sm" href="/play/${esc(e.slug)}" target="_blank" rel="noopener">${icon('play')}<span>Play build</span></a>` : '<span class="b out sm" title="Voting is over and this entry isn\'t published">Closed</span>'}
 ${vote ? '' : `<a class="b out sm" href="/hackathon/${esc(h.slug)}#e-${esc(e.slug)}">${icon('star')}<span>Vote</span>${e.avg ? `<b>${e.avg.toFixed(1)}★</b>` : ''}</a>`}
+${vote && p !== 'closed' ? `<button class="b ${me && e.owner_id === me.id ? 'lime' : 'out'} sm" type="button" data-share="${esc(e.slug)}" data-title="${esc(e.title)}" data-hkt="${esc(h.title)}" data-votes="${e.votes}" data-mine="${me && e.owner_id === me.id ? 1 : ''}">${icon('mega')}<span>${me && e.owner_id === me.id ? 'Get votes: share' : 'Share'}</span></button>` : ''}
 <span class="st">${icon('pad')}${plural(e.plays, 'play')}</span><span class="st">${SVG.chat}${plural(e.comments, 'comment')}</span>${vote ? `<span class="st">${icon('star')}${e.avg ? `${e.avg.toFixed(1)}★ · ` : ''}${plural(e.votes, 'vote')}</span>` : ''}</div>
 ${vote ? `<div class="pcv"><div class="stars" role="group" aria-label="Your vote for ${esc(e.title)}">${stars}</div>${open && me && e.played ? `<textarea rows="2" maxlength="${NOTE_MAX}" placeholder="A comment for the developer (optional): what worked, what broke" aria-label="Comment">${esc(e.mine?.note || '')}</textarea>` : ''}<span class="hint">${hint}</span></div>` : ''}
 ${notes.length ? `<div class="pcc">${notes.map(comment).join('')}</div>` : ''}</article>`;
 }
 
-function shell({ me, title, desc, path, body, scripts = '', robots }) {
+function shell({ me, title, desc, path, body, scripts = '', robots, image }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title><meta name="description" content="${esc(desc)}">${robots ? `<meta name="robots" content="${esc(robots)}">` : ''}${GA4_HEAD}
-<meta property="og:site_name" content="RookieGamers"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:type" content="website"><meta property="og:url" content="${esc(canonical(path))}"><meta property="og:image" content="${esc(canonical('/img/og.jpg'))}"><meta name="twitter:card" content="summary_large_image">
+<meta property="og:site_name" content="RookieGamers"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:type" content="website"><meta property="og:url" content="${esc(canonical(path))}"><meta property="og:image" content="${esc(image || canonical('/img/og.jpg'))}"><meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="${esc(canonical(path))}"><meta name="theme-color" content="#0b0b0b">
 <link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -233,7 +234,14 @@ c.sort((x,y)=>k==='votes'?y.dataset.votes-x.dataset.votes:k==='new'?y.dataset.ne
   return html(shell({ me, title: 'Hackathons · RookieGamers', desc: 'RookieGamers hackathons: jam a game, play the entries, vote and leave feedback for the devs.', path: '/hackathons', body: body + (me ? HOST_FORM : ''), scripts: sortJS + FORMS_JS }));
 }
 
-export async function hackathonPage(DB, req, slug, isAdmin) {
+// Share an entry: the phone's share sheet, or copy the link.
+const SHARE_JS = `<script>document.querySelectorAll('[data-share]').forEach(b=>b.onclick=async()=>{const d=b.dataset,url=location.origin+'/hackathon/'+document.querySelector('.pc').dataset.hk+'/e/'+d.share;
+ const v=+d.votes,text=d.mine?'I entered '+d.title+' in '+d.hkt+' and I need your vote! '+(v?v+(v===1?' vote':' votes')+' so far. ':'')+'Every vote counts: play it and rate it.':'Play '+d.title+' in '+d.hkt+' and vote for it on RookieGamers.';
+ const lbl=b.querySelector('span'),was=lbl.textContent;
+ try{if(navigator.share){await navigator.share({title:'Vote for '+d.title,text,url});return}await navigator.clipboard.writeText(text+' '+url);lbl.textContent='Link copied'}catch(e){if(e.name!=='AbortError'){prompt('Copy this link',text+' '+url)}}
+ setTimeout(()=>lbl.textContent=was,2000)})</script>`;
+
+export async function hackathonPage(DB, req, slug, isAdmin, entry = null) {
   const h = await getHackathon(DB, slug);
   const me = await viewer(DB, req);
   const mineH = !!me && h && h.submitted_by === me.id;
@@ -277,5 +285,13 @@ ${jury.length ? `<section class="side jury"><h2>${icon('shield')}Judges</h2><div
   const enterForm = canEnter.length ? `<dialog class="dlg hkdlg" id="enterDlg"><form id="enterForm" data-hk="${esc(slug)}"><h3>Enter your game</h3><p>Pick one of your games. It shows up here once the RookieGamers team approves it, and it can be played from the hackathon even before it's published.</p>
 ${field('Your game', `<select name="game" required>${canEnter.map(g => `<option value="${esc(g.slug)}">${esc(g.title)}</option>`).join('')}</select>`)}
 <div class="row"><button class="b lime" type="submit">Send entry</button><button class="b out" type="button" data-close>Cancel</button></div><p class="fmsg" role="status"></p></form></dialog>` : '';
-  return html(shell({ me, title: `${h.title} · RookieGamers hackathon`, desc: (h.blurb || '').slice(0, 160) || `Play the ${h.title} entries on RookieGamers and vote.`, path: '/hackathon/' + slug, body: body + enterForm, scripts: voteJS + FORMS_JS, robots: h.published ? undefined : 'noindex' }));
+  // /hackathon/<slug>/e/<game>: a developer's "vote for my entry" link. Its preview shows the game's
+  // art, the hackathon and the vote count; the page scrolls to that entry.
+  const E = entry && G[entry];
+  if (entry && !E) return null;
+  const img = E && coverSrc(E) ? (/^https:\/\//.test(coverSrc(E)) ? coverSrc(E) : canonical(sizedSrc(coverSrc(E), 1280))) : undefined;
+  const meta = E ? { title: `Vote for ${E.title} in ${h.title}`, desc: `${plural(E.votes, 'vote')} so far. I need your vote: every vote counts! Play ${E.title} on RookieGamers and rate it before voting closes.`, path: `/hackathon/${slug}/e/${E.slug}`, image: img }
+    : { title: `${h.title} · RookieGamers hackathon`, desc: (h.blurb || '').slice(0, 160) || `Play the ${h.title} entries on RookieGamers and vote.`, path: '/hackathon/' + slug };
+  const goTo = E ? `<script>addEventListener('load',()=>{const c=document.getElementById(${JSON.stringify('e-' + E.slug)});if(c){c.classList.add('hl');c.scrollIntoView({block:'center'})}})</script>` : '';
+  return html(shell({ me, ...meta, body: body + enterForm, scripts: voteJS + FORMS_JS + SHARE_JS + goTo, robots: h.published ? undefined : 'noindex' }));
 }

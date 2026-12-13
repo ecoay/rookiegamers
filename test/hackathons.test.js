@@ -189,3 +189,29 @@ test('hackathons: jam length counts to entries close, voting shown on its own', 
     assert.doesNotMatch(page, /12-day jam/);
   }
 });
+
+test('hackathons: approve a review-queue game for a hackathon only; vote-for-my-entry share link', async () => {
+  const { DB, t } = await setup();
+  const SITE = 'https://rg.test', env = { DB, SITE_URL: SITE, ASSETS: { fetch: async () => new Response('', { status: 404 }) } };
+  const go = (path, sid) => worker.fetch(new Request(SITE + path, sid ? { headers: { cookie: 'rg_sid=' + sid } } : {}), env, { waitUntil() {} });
+  await DB.prepare("INSERT INTO games (slug, title, kind, developer, owner_id, live, review, review_version, released_at, created_at) VALUES ('snack', 'Snack Game', 'hosted', 'dev', ?, 0, 'pending', 'v1', ?, ?)").bind(B, t, t).run();
+  await DB.prepare("INSERT INTO builds (game, version, created_at) VALUES ('snack', 'v1', ?)").bind(t).run();
+  await admin(DB, 'POST', '', { slug: 'jam', title: 'Snack Jam', voteOpen: t - 1000, submitClose: t + 86400e3, voteClose: t + 7 * 86400e3, published: true });
+  const { reviewQueue } = await import('../src/dev.js');
+  assert.equal((await reviewQueue(DB, env)).length, 1);
+  assert.equal((await admin(DB, 'POST', '/jam/add/snack', {})).status, 200);
+  assert.equal((await reviewQueue(DB, env)).length, 0, 'left the main review queue');
+  const g = await DB.prepare("SELECT live, review FROM games WHERE slug = 'snack'").first();
+  assert.equal(g.live, 0, 'not on the main site');
+  assert.equal((await go('/play/snack')).status, 200, 'plays from the hackathon');
+  // The share link previews the entry with its vote count.
+  const r = await go('/hackathon/jam/e/snack');
+  assert.equal(r.status, 200);
+  const page = await r.text();
+  assert.match(page, /og:title" content="Vote for Snack Game in Snack Jam"/);
+  assert.match(page, /0 votes so far\. I need your vote: every vote counts!/);
+  assert.equal((await go('/hackathon/jam/e/nope')).status, 404);
+  // The developer sees a share button on their own entry.
+  const sid = String(await newSession(DB, new Request(SITE), B)).match(/rg_sid=([^;]+)/)[1];
+  assert.match(await (await go('/hackathon/jam', sid)).text(), /Get votes: share/);
+});

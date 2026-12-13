@@ -2680,7 +2680,7 @@ function setupNight(n) {
   segs(Math.min(street, 4), houseX(1), GATE_X - 160).forEach(([a, b], k) => G.patrols.push({ x: mr(a, b), level: 0, dir: MR() < .5 ? -1 : 1, spd: spd * mr(.9, 1.1), x0: a, x1: b, state: 'walk', t: 0, look: 0, ph: MR() * 9, seed: k % 2, down: false }));
   segs(Math.min(roof, 4), ROOF_X0 + 60, ROOF_X1 - 40).forEach(([a, b], k) => G.patrols.push({ x: mr(a, b), level: 1, dir: MR() < .5 ? -1 : 1, spd: spd * .85 * mr(.9, 1.1), x0: a, x1: b, state: 'walk', t: 0, look: 0, ph: MR() * 9, seed: (k + 1) % 2, down: false }));
   const nd = Math.min(4, n === 1 ? 1 : n);
-  for (let k = 0; k < nd; k++) G.dogs.push({ x: houseX(2 + Math.floor(k * 7 / Math.max(1, nd)) + (n === 1 ? 2 : 0)) + mr(40, 300), dir: -1, state: 'sit', t: 0, spd: 168 + 14 * n, down: false, barkT: 0 });
+  for (let k = 0; k < nd; k++) G.dogs.push({ x: houseX(2 + Math.floor(k * 7 / Math.max(1, nd)) + (n === 1 ? 2 : 0)) + mr(40, 300), dir: -1, state: 'sit', t: 0, spd: 168 + 14 * n, down: false, barkT: 0 }); G.dogs.forEach(d => { d.home = d.x; });
   S.patrols.forEach((p, k) => { p.s.vis = p.cone.vis = k < G.patrols.length; });
   S.dogs.forEach((d, k) => { d.s.vis = k < G.dogs.length; });
 }
@@ -2801,7 +2801,7 @@ function updateStreet(dt) {
 }
 function biteStaff() {
   for (const p of G.patrols) if (!p.down && p.level === PL.level && (p.x - PL.x) * PL.face > -10 && Math.abs(p.x - PL.x) < 78) { p.down = true; p.state = 'down'; AU.crunch(); toast('Staff. Not on the menu.', 1.4); G.cam.shake = .2; }
-  for (const d of G.dogs) if (!d.down && PL.level === 0 && (d.x - PL.x) * PL.face > -10 && Math.abs(d.x - PL.x) < 70) { d.down = true; d.state = 'down'; AU.crunch(); toast('Good boy. Lie down.', 1.4); }
+  for (const d of G.dogs) if (!d.down && PL.level === 0 && PL.y < 40 && Math.abs(d.x - PL.x) < 120) { d.down = true; d.state = 'down'; AU.crunch(); toast('Good boy. Lie down.', 1.4); }
 }
 function updEnemies(dt) {
   const P = PL;
@@ -2830,18 +2830,23 @@ function updEnemies(dt) {
     if (d.down) continue;
     d.barkT -= dt;
     const dx = P.x - d.x, sees = P.level === 0 && P.y < 40 && !P.hidden && Math.abs(dx) < 430;
-    if (d.state === 'sit') { if (sees) { d.state = 'run'; d.dir = Math.sign(dx) || 1; AU.bark(); d.barkT = 1.2; if (!G.dogTip) { G.dogTip = 1; toast('Dog! Jump it (Space) or bite it (E).', 2.6); } } }
+    if (d.state === 'sit') { if (sees && Math.abs(dx) < 430) { d.state = 'run'; d.dir = Math.sign(dx) || 1; AU.bark(); d.barkT = 1.2; if (!G.dogTip) { G.dogTip = 1; toast('Dog! Jump it (Space) or bite it (E).', 2.6); } } }
     else if (d.state === 'retreat') { d.t -= dt; d.x += d.dir * d.spd * .75 * dt; if (d.t <= 0) d.state = 'sit'; }
     else if (d.state === 'run') {
       d.x += d.dir * d.spd * dt;
       if (d.barkT <= 0 && Math.abs(dx) < 500) { AU.bark(); d.barkT = mr(1, 2); }
-      if (P.hidden) { d.state = 'confused'; d.t = mr(1.5, 2.5); }
+      if (!sees) { d.state = 'confused'; d.t = mr(1, 1.8); }
       else if (dx * d.dir < -170) { d.dir *= -1; }
       if (Math.abs(dx) > 900) { d.state = 'sit'; }
     } else if (d.state === 'confused') {
-      d.t -= dt; d.x += Math.sin(G.t * 3) * 40 * dt; if (d.t <= 0) d.state = sees ? 'run' : 'sit';
+      d.t -= dt; d.x += Math.sin(G.t * 3) * 40 * dt; if (d.t <= 0) { d.state = sees ? 'run' : 'home'; d.dir = Math.sign(d.home - d.x) || 1; }
+    } else if (d.state === 'home') {
+      d.dir = Math.sign(d.home - d.x) || 1; d.x += d.dir * d.spd * .45 * dt;
+      if (Math.abs(d.home - d.x) < 8) d.state = 'sit';
+      else if (sees && Math.abs(dx) < 300) { d.state = 'run'; d.dir = Math.sign(dx) || 1; AU.bark(); d.barkT = 1.2; }
     }
     d.x = clamp(d.x, 120, GATE_X - 80);
+    if (P.state === 'bite' && P.level === 0 && P.y < 40 && Math.abs(dx) < 120) { d.down = true; d.state = 'down'; AU.crunch(); toast('Good boy. Lie down.', 1.4); continue; }
     if (P.inv <= 0 && !P.hidden && P.level === 0 && P.y < 40 && Math.abs(dx) < 32 && P.state !== 'hurt') { hurt(d.x, 'The dog got you.'); d.state = 'retreat'; d.t = 2.4; d.dir = -(Math.sign(dx) || 1); }
   }
 }
@@ -3111,7 +3116,7 @@ function frameStreet(dt, lights) {
   S.dogs.forEach((ds, k) => {
     const d = G.dogs[k]; if (!d) { ds.s.vis = false; return; }
     ds.s.vis = true; ds.s.x = d.x; ds.s.y = 0; ds.s.flip = d.dir < 0;
-    ds.s.tex = d.down ? ART.D.down[0] : (d.state === 'run' || d.state === 'retreat') ? ART.D.run[Math.floor(t * 12) % ART.D.run.length] : ART.D.sit[Math.floor(t * 2) % 2];
+    ds.s.tex = d.down ? ART.D.down[0] : (d.state === 'run' || d.state === 'retreat' || d.state === 'home') ? ART.D.run[Math.floor(t * 12) % ART.D.run.length] : ART.D.sit[Math.floor(t * 2) % 2];
     if (d.down && MR() < dt) emitStreet('z', d.x + 10, 40);
   });
   if (REN && REN.shadows) { for (const q of S.shadows) q.vis = false; for (const q of S.mshadows) q.vis = false; }

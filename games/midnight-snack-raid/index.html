@@ -2362,8 +2362,9 @@ const KEY = { down: new Set(), hit: new Set(), any: false };
 const CONFIRM = () => KEY.hit.has('E') || KEY.hit.has('I') || KEY.hit.has('Z');
 /* gamepad layer (standard mapping): stick or d-pad to move, A bite, X/B interact, Start confirm, Select mute */
 const PAD = { prev: new Set() };
+let PAD_OFF = false;
 function pollPad() {
-  const pads = navigator.getGamepads ? navigator.getGamepads() : []; const now = new Set();
+  let pads = []; if (!PAD_OFF && navigator.getGamepads) { try { pads = navigator.getGamepads() || []; } catch (e) { PAD_OFF = true; } } const now = new Set();
   for (const gp of pads) { if (!gp || !gp.connected) continue; const b = i => gp.buttons[i] && gp.buttons[i].pressed, ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
     if (b(14) || ax < -.4) now.add('L'); if (b(15) || ax > .4) now.add('R'); if (b(12) || ay < -.5) now.add('U'); if (b(13) || ay > .5) now.add('D');
     if (b(0)) now.add('Z'); if (b(2) || b(1)) now.add('I'); if (b(9)) now.add('E'); if (b(8)) now.add('M'); }

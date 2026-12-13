@@ -1,6 +1,7 @@
 import { now, cleanText, publicPlayer, coverSrc } from './db.js';
 import { sessionPlayer } from './auth.js';
 import { searchPlayers } from './dev.js';
+import { grantGems } from './growth.js';
 import { esc } from './pages.js';
 
 // Hackathons (/hackathons, /hackathon/<slug>). An admin sets one up on /admin: a title, a voting
@@ -42,6 +43,21 @@ export async function tally(DB, slug) {
   return out;
 }
 
+// Playtesters earn gems: 20 for the first vote on each entry, 10 more for real feedback (20+
+// characters), never for their own games, and at most 100 a day from hackathons.
+export const TEST_GEMS = { vote: 20, note: 10, day: 100 };
+async function testGems(DB, pid, slug, game, note) {
+  const g = await DB.prepare('SELECT owner_id FROM games WHERE slug = ?').bind(game).first();
+  if (!g || g.owner_id === pid) return 0;
+  const since = now() - 86400e3;
+  const today = (await DB.prepare("SELECT COALESCE(SUM(amount), 0) AS n FROM gems WHERE player_id = ? AND reason IN ('hack_vote', 'hack_note') AND at > ?").bind(pid, since).first()).n;
+  let got = 0, room = TEST_GEMS.day - today;
+  const ref = `${slug}/${game}`;
+  if (room >= TEST_GEMS.vote && await grantGems(DB, pid, TEST_GEMS.vote, 'hack_vote', ref)) { got += TEST_GEMS.vote; room -= TEST_GEMS.vote; }
+  if (note.length >= 20 && room >= TEST_GEMS.note && await grantGems(DB, pid, TEST_GEMS.note, 'hack_note', ref)) got += TEST_GEMS.note;
+  return got;
+}
+
 export async function castVote(DB, pid, slug, body) {
   const h = await getHackathon(DB, slug);
   if (!h || !h.published) return { status: 404, error: 'Unknown hackathon.' };
@@ -61,8 +77,68 @@ export async function castVote(DB, pid, slug, body) {
   await DB.prepare(`INSERT INTO hackathon_votes (hackathon, game, player_id, track, stars, note, at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (hackathon, game, player_id) DO UPDATE SET track = excluded.track, stars = excluded.stars, note = excluded.note, at = excluded.at`)
     .bind(slug, game, pid, track, stars, note, now()).run();
-  return { status: 200, ok: true, track, stars };
+  const gems = await testGems(DB, pid, slug, game, note);
+  return { status: 200, ok: true, track, stars, gems };
 }
+
+/* ---------- the vote box (hackathon page and the entry's play page) ---------- */
+
+// One vote per player per entry. Pick stars, add a comment, press Submit; the box then folds to
+// "Your vote" with an Edit button. btn is the page's button class.
+export function voteBox(e, h, me, { open, hint, btn = 'b lime sm' }) {
+  if (!open || !me) return `<div class="vbx"><p class="vhint">${hint}</p></div>`;
+  const m = e.mine, st = n => '★'.repeat(n) + '☆'.repeat(5 - n);
+  return `<div class="vbx" data-hk="${esc(h.slug)}" data-game="${esc(e.slug)}"${m ? ` data-cur="${m.stars}"` : ''}>
+<div class="vdone"${m ? '' : ' hidden'}><span class="vok">✓ Your vote</span><span class="vst">${m ? st(m.stars) : ''}</span><q class="vq"${m && m.note ? '' : ' hidden'}>${esc(m?.note || '')}</q><button type="button" class="vedit" data-edit>Edit</button><span class="vgem" hidden></span></div>
+<div class="vform"${m ? ' hidden' : ''}><div class="stars" role="group" aria-label="Your vote for ${esc(e.title)}">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-s="${n}" aria-label="${n} star${n > 1 ? 's' : ''}"${m && m.stars >= n ? ' class="on"' : ''}>★</button>`).join('')}</div>
+<textarea rows="2" maxlength="${NOTE_MAX}" placeholder="Tell the developer what worked and what broke (20+ characters earns 10 more gems)" aria-label="Comment">${esc(m?.note || '')}</textarea>
+<div class="vrow"><button class="${btn}" type="button" data-send${m ? '' : ' disabled'}>${m ? 'Update vote' : 'Submit vote'}</button><span class="vhint">${m ? 'Change your stars or comment, then update.' : `Play it, pick your stars, then submit. Earn ${TEST_GEMS.vote} gems for testing.`}</span></div></div></div>`;
+}
+
+// On /play/<slug> for a hackathon entry: which hackathon, its votes, back to the hackathon, and
+// the vote box right under the game.
+export async function playHackPanel(DB, game, me) {
+  const rows = (await DB.prepare("SELECT h.* FROM hackathon_entries e JOIN hackathons h ON h.slug = e.hackathon WHERE e.game = ? AND e.status = 'approved' AND h.published = 1 ORDER BY h.vote_close DESC").bind(game.slug).all()).results;
+  if (!rows.length) return '';
+  const out = [];
+  for (const h of rows) {
+    const p = phase(h);
+    const [v, mine] = await Promise.all([
+      DB.prepare('SELECT COUNT(*) AS n, AVG(stars) AS avg FROM hackathon_votes WHERE hackathon = ? AND game = ?').bind(h.slug, game.slug).first(),
+      me ? DB.prepare('SELECT stars, note FROM hackathon_votes WHERE hackathon = ? AND game = ? AND player_id = ?').bind(h.slug, game.slug, me.id).first() : null]);
+    const e = { slug: game.slug, title: game.title, mine };
+    const hint = p === 'upcoming' ? 'Voting opens soon. Play it now.' : p === 'closed' ? 'Voting has closed.' : `<a href="/signin?next=${encodeURIComponent('/play/' + game.slug)}">Sign in</a> to vote and earn ${TEST_GEMS.vote} gems.`;
+    out.push(`<div class="panel hkp"><div class="hkph"><span class="hkpt">🏆 Hackathon entry in <a href="/hackathon/${esc(h.slug)}">${esc(h.title)}</a></span><span class="hkps">${v.n} ${v.n === 1 ? 'vote' : 'votes'}${v.avg ? ` · ${Number(v.avg).toFixed(1)}★` : ''}</span><a class="btn ghost small" href="/hackathon/${esc(h.slug)}#e-${esc(game.slug)}">Back to the hackathon</a></div>
+${p === 'voting' && me && game.owner_id === me.id ? '<p class="vhint">This is your entry. Share it to get votes from the hackathon page.</p>' : voteBox(e, h, me, { open: p === 'voting' && game.owner_id !== me?.id, hint, btn: 'btn small' })}</div>`);
+  }
+  return VOTE_CSS + `<style>.hkp{margin:12px 0;border:1.5px solid var(--good)}.hkph{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}.hkpt{font-weight:800;flex:1 1 auto}.hkpt a{color:var(--good)}.hkps{color:var(--dim);font-size:14px}</style>` + out.join('') + VOTE_JS;
+}
+
+export const VOTE_CSS = `<style>
+.vbx [hidden]{display:none!important}
+.vbx{grid-column:1/-1;border-top:1px solid var(--line);padding-top:10px;margin-top:4px}
+.vbx .stars{display:flex;gap:2px}.vbx .stars button{background:none;border:0;padding:0 2px;font-size:30px;line-height:1;color:#3c3c3c;cursor:pointer}
+.vbx .stars button.on{color:var(--gold,#f5b82e)}
+.vform{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.vform textarea{flex:1 1 260px;min-height:40px;background:var(--panel2);border:1px solid var(--line2,var(--line));border-radius:8px;padding:8px 10px;color:inherit;font:13.5px inherit;resize:vertical}
+.vrow{display:flex;align-items:center;gap:10px;flex-basis:100%;flex-wrap:wrap}
+.vhint{margin:0;font-size:13px;color:var(--muted,var(--dim))}.vhint a{color:var(--lime,var(--good));text-decoration:underline}
+.vdone{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.vok{font-weight:800;color:var(--lime,var(--good))}.vst{color:var(--gold,#f5b82e);font-size:20px;letter-spacing:1px}
+.vq{font-style:italic;color:var(--muted,var(--dim));font-size:13.5px;flex:1 1 200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vedit{background:none;border:1px solid var(--line2,var(--line));color:inherit;border-radius:8px;padding:3px 10px;font-size:13px;cursor:pointer}
+.vgem{font-weight:800;color:var(--lime,var(--good));animation:vpop .6s ease-out}
+@keyframes vpop{0%{transform:scale(.6);opacity:0}60%{transform:scale(1.25);opacity:1}100%{transform:scale(1)}}
+</style>`;
+
+export const VOTE_JS = `<script>document.querySelectorAll('.vbx[data-game]').forEach(x=>{const q=s=>x.querySelector(s),bs=[...x.querySelectorAll('.stars button')],send=q('[data-send]'),hint=q('.vform .vhint'),note=q('textarea');let cur=+(x.dataset.cur||0);
+ const st=n=>'★'.repeat(n)+'☆'.repeat(5-n),show=done=>{q('.vdone').hidden=!done;q('.vform').hidden=done};
+ bs.forEach(b=>b.onclick=()=>{cur=+b.dataset.s;bs.forEach(o=>o.classList.toggle('on',+o.dataset.s<=cur));send.disabled=false});
+ q('[data-edit]').onclick=()=>show(false);
+ send.onclick=async()=>{if(!cur)return;send.disabled=true;hint.textContent='Sending...';try{const r=await fetch('/api/hackathons/'+x.dataset.hk+'/vote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({game:x.dataset.game,stars:cur,note:note.value})});const j=await r.json().catch(()=>({}));
+  if(!r.ok){hint.textContent=j.play?'Play the game for a bit first, then vote.':(j.error||'Could not save.');send.disabled=false;return}
+  q('.vst').textContent=st(cur);const v=q('.vq');v.textContent=note.value.trim();v.hidden=!note.value.trim();const g=q('.vgem');g.hidden=!j.gems;if(j.gems)g.textContent='+'+j.gems+' gems!';
+  send.textContent='Update vote';send.disabled=false;hint.textContent='Change your stars or comment, then update.';show(true)}catch(err){hint.textContent='Could not save. Try again.';send.disabled=false}}});</script>`;
 
 /* ---------- admin API (/api/admin/hackathons, behind the admin check in worker.js) ---------- */
 

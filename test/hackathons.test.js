@@ -99,7 +99,7 @@ test('hackathons: worker routes, admin-only API, voting needs a session', async 
   assert.equal(r.status, 200);
   assert.equal((await r.json()).track, 'audience');
   const page = await (await go('/hackathon/jam', { headers: { cookie: 'rg_sid=' + sid } })).text();
-  assert.match(page, /You voted 5 of 5/);
+  assert.match(page, /Your vote<\/span><span class="vst">★★★★★/);
 });
 
 test('hackathons: unpublished entries play from /play but stay off the catalog', async () => {
@@ -238,4 +238,30 @@ test('hackathons: developers enter with their API key (HTTP and MCP), never publ
   assert.match(rpc.result.content[0].text, /waiting for approval/);
   const tools = await (await call('POST', '/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json();
   assert.ok(tools.result.tools.some(x => x.name === 'list_hackathons'));
+});
+
+test('hackathons: playtesters earn gems (capped, never for their own game); entry play page shows the hackathon', async () => {
+  const { DB, t } = await setup();
+  const SITE = 'https://rg.test', env = { DB, SITE_URL: SITE, ASSETS: { fetch: async () => new Response('', { status: 404 }) }, GAMES: { get: async () => null } };
+  await admin(DB, 'POST', '', { slug: 'jam', title: 'Snack Jam', voteOpen: t - 1000, submitClose: t + 86400e3, voteClose: t + 7 * 86400e3, published: true });
+  const games = [];
+  for (let i = 0; i < 7; i++) {
+    const s = 'g' + i;
+    await DB.prepare("INSERT INTO games (slug, title, kind, url, developer, owner_id, live, released_at, created_at) VALUES (?, ?, 'linked', 'https://example.com/', 'dev', ?, 1, ?, ?)").bind(s, 'Game ' + i, i === 6 ? A : B, t, t).run();
+    await DB.prepare('INSERT INTO plays (id, player_id, game, started_at, last_at) VALUES (?, ?, ?, ?, ?)').bind('pl' + i, A, s, t, t).run().catch(async () => DB.prepare('INSERT INTO plays (player_id, game, started_at) VALUES (?, ?, ?)').bind(A, s, t).run());
+    games.push(s);
+  }
+  await admin(DB, 'POST', '/jam/entries', { games });
+  const gems = async () => (await DB.prepare('SELECT gems FROM players WHERE id = ?').bind(A).first()).gems;
+  const g0 = await gems();
+  let r = await castVote(DB, A, 'jam', { game: 'g0', stars: 4, note: 'Loved the river level, jump felt floaty' });
+  assert.equal(r.gems, 30);
+  r = await castVote(DB, A, 'jam', { game: 'g0', stars: 5, note: 'Loved the river level, jump felt floaty!' });
+  assert.equal(r.gems, 0, 'once per entry');
+  assert.equal((await castVote(DB, A, 'jam', { game: 'g6', stars: 5 })).gems, 0, 'not for your own game');
+  for (const s of ['g1', 'g2', 'g3', 'g4']) await castVote(DB, A, 'jam', { game: s, stars: 3, note: 'Solid little game, needs sound' });
+  assert.equal(await gems() - g0, 100, 'capped at 100 a day');
+  const page = await (await worker.fetch(new Request(SITE + '/play/g5'), env, { waitUntil() {} })).text();
+  assert.match(page, /Hackathon entry in <a href="\/hackathon\/jam">Snack Jam<\/a>/);
+  assert.match(page, /Back to the hackathon/);
 });

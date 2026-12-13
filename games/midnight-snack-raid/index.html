@@ -118,11 +118,12 @@ html,body{margin:0;height:100%;background:#06070c;overflow:hidden;color:var(--pa
     <div class="quote">"TikTok again. I can still hear the fucking song."</div>
     <div class="quote">Then you spot the house with a reading lamp still on.</div>
     <div class="ctl">
-      <b>A</b><b>D</b> / <b>&larr;</b><b>&rarr;</b> walk &nbsp;·&nbsp; <b>W</b> climb &nbsp;·&nbsp; <b>E</b> enter door / bite &nbsp;·&nbsp; <b>S</b> crouch to hide / climb down &nbsp;·&nbsp; <b>Space</b> jump &nbsp;·&nbsp; <b>M</b> mute<br>Gamepad: stick to move, <b>A</b> jump, <b>X</b> enter / bite, <b>Start</b> continue<br>
+      <b>A</b><b>D</b> / <b>&larr;</b><b>&rarr;</b> walk &nbsp;·&nbsp; <b>W</b> climb &nbsp;·&nbsp; <b>E</b> enter door / bite &nbsp;·&nbsp; <b>S</b> crouch to hide / climb down &nbsp;·&nbsp; <b>Space</b> jump &nbsp;·&nbsp; <b>M</b> mute &nbsp;·&nbsp; <b>C</b> continue a saved run<br>Gamepad: stick to move, <b>A</b> jump, <b>X</b> enter / bite, <b>Start</b> continue<br>
       Find the one Reader on the street, eat it, and get back to the cemetery gate before dawn.
       Duck into a doorway and the flashlights can't see you.
     </div>
     <div class="press wait" id="press">painting the neighborhood&hellip;</div>
+    <div class="small" id="cont"></div>
     <div class="hi" id="hiline"></div>
   </div>
 </div>
@@ -143,6 +144,7 @@ html,body{margin:0;height:100%;background:#06070c;overflow:hidden;color:var(--pa
     <h2>Sunrise. Kitchen's closed.</h2>
     <div class="why" id="overwhy"></div>
     <table id="overtbl"></table>
+    <div class="small" id="overrg"></div>
     <div class="eaten" id="overeaten"></div>
     <div class="press">press Enter or Space to dig back out</div>
   </div>
@@ -152,6 +154,7 @@ html,body{margin:0;height:100%;background:#06070c;overflow:hidden;color:var(--pa
 <div id="loadmsg"></div>
 <div id="gfxnote"></div>
 
+<script src="https://rookiegamers.com/sdk/v1.js"></script>
 <script>
 'use strict';
 /* =====================================================================
@@ -2292,7 +2295,7 @@ const AU = (() => {
   let ctx = null, master, music, sfx, noise, sn, snG, snSaw, snSawG, sched = null;
   let track = null, trackG = null; const TRACK_K = 2.6;
   let amb = null, ambLP = null, windBP = null, windG = null, cricketNext = 0, carNext = 0, dogNext = 0, ambIn = -1, ambDawn = 0;
-  let muted = false; try { muted = localStorage.getItem('msr_mute') === '1'; } catch (e) { }
+  let muted = false, extMute = false; try { muted = localStorage.getItem('msr_mute') === '1'; } catch (e) { }
   let mbStep = 0, mbNext = 0, musicLvl = .22, earUntil = 0, earNext = 0;
   const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
   // 3/4 lullaby, D minor, sparse enough to hear snoring through
@@ -2305,7 +2308,7 @@ const AU = (() => {
   function init() {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
     try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
-    master = ctx.createGain(); master.gain.value = muted ? 0 : .85; master.connect(ctx.destination);
+    master = ctx.createGain(); master.gain.value = muted || extMute ? 0 : .85; master.connect(ctx.destination);
     music = ctx.createGain(); music.gain.value = musicLvl;
     const dl = ctx.createDelay(1), fb = ctx.createGain(), lp = ctx.createBiquadFilter();
     dl.delayTime.value = .31; fb.gain.value = .34; lp.type = 'lowpass'; lp.frequency.value = 1900;
@@ -2399,7 +2402,8 @@ const AU = (() => {
     init,
     get on() { return !!ctx; },
     get muted() { return muted; },
-    toggleMute() { muted = !muted; try { localStorage.setItem('msr_mute', muted ? '1' : '0'); } catch (e) { } if (ctx) master.gain.setTargetAtTime(muted ? 0 : .85, ctx.currentTime, .05); return muted; },
+    setExternalMute(m) { extMute = !!m; if (ctx) master.gain.setTargetAtTime(muted || extMute ? 0 : .85, ctx.currentTime, .05); },
+    toggleMute() { muted = !muted; try { localStorage.setItem('msr_mute', muted ? '1' : '0'); } catch (e) { } if (ctx) master.gain.setTargetAtTime(muted || extMute ? 0 : .85, ctx.currentTime, .05); return muted; },
     setMusic(l) { musicLvl = l; if (ctx) { music.gain.setTargetAtTime(l, ctx.currentTime, .4); trackG.gain.setTargetAtTime(l * TRACK_K, ctx.currentTime, .6); } },
     ambience(inside, dawn = 0) { if (!amb) return; ambDawn = dawn; const k = inside ? 1 : 0; if (k === ambIn) return; ambIn = k; const t = ctx.currentTime;
       amb.gain.setTargetAtTime(inside ? .35 : 1, t, .5); ambLP.frequency.setTargetAtTime(inside ? 650 : 12000, t, .3); },
@@ -2470,7 +2474,7 @@ function pollPad() {
   for (const k of PAD.prev) if (!now.has(k)) KEY.down.delete(k);
   PAD.prev = now;
 }
-const KMAP = { ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R', ArrowUp: 'U', KeyW: 'U', ArrowDown: 'D', KeyS: 'D', KeyZ: 'Z', KeyF: 'Z', KeyJ: 'Z', Space: 'J', KeyE: 'I', Enter: 'E', NumpadEnter: 'E', KeyM: 'M' };
+const KMAP = { ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R', ArrowUp: 'U', KeyW: 'U', ArrowDown: 'D', KeyS: 'D', KeyZ: 'Z', KeyF: 'Z', KeyJ: 'Z', Space: 'J', KeyE: 'I', KeyC: 'C', KeyL: 'G', Enter: 'E', NumpadEnter: 'E', KeyM: 'M' };
 addEventListener('keydown', e => {
   const k = KMAP[e.code];
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
@@ -2680,7 +2684,38 @@ function setupNight(n) {
   S.patrols.forEach((p, k) => { p.s.vis = p.cone.vis = k < G.patrols.length; });
   S.dogs.forEach((d, k) => { d.s.vis = k < G.dogs.length; });
 }
-function newGame() { G.score = 0; G.eaten = []; G.nights = 0; G.hearts = 3; setupNight(1); G.mode = 'street'; showHUD(true); AU.setMusic(.2); toast('Find the Reader. Two houses have a reading lamp on.', 4); }
+
+/* ---------- RookieGamers: scores, cloud saves, playtime, sound ---------- */
+const RGX = (() => {
+  const R = () => window.rg;
+  let ok = false, save = { hi: 0, tasted: [], nights: 0, runs: 0, run: null }, lastSubmit = 0;
+  const call = async (fn, dflt = null) => { try { return R() ? await fn(R()) : dflt; } catch (e) { return dflt; } };
+  const persist = () => call(r => r.data.set('progress', save).then(x => { if (x && x.conflict && x.value) { save = Object.assign(save, x.value); } return x; }));
+  return {
+    async init() {
+      if (!R()) return;
+      const r0 = await call(r => r.init({ game: 'midnight-snack-raid' })); ok = !!(r0 && r0.ok !== false);
+      const v = await call(r => r.data.get('progress')); if (v && typeof v === 'object') save = Object.assign(save, v);
+      if (save.hi > HI) HI = save.hi;
+      call(r => { const apply = m => AU.setExternalMute(m); apply(r.audio.muted()); r.audio.onChange(apply); });
+      call(r => r.game.loaded());
+    },
+    get save() { return save; },
+    start() { call(r => r.game.gameplayStart()); },
+    stop() { call(r => r.game.gameplayStop()); },
+    taste(type) { if (!save.tasted.includes(type)) { save.tasted.push(type); persist(); } },
+    checkpoint() { save.hi = Math.max(save.hi, G.score, HI); save.nights = Math.max(save.nights, G.nights); save.run = { night: G.night + 1, score: G.score, eaten: G.eaten.slice(-60), hearts: G.hearts, nights: G.nights }; persist(); },
+    endRun() { save.hi = Math.max(save.hi, G.score, HI); save.nights = Math.max(save.nights, G.nights); save.runs++; save.run = null; persist(); },
+    async submit() {
+      if (!R() || G.score <= 0) return null;
+      const now = Date.now(); if (now - lastSubmit < 5200) await new Promise(k => setTimeout(k, 5200 - (now - lastSubmit))); lastSubmit = Date.now();
+      return call(r => r.scores.submit({ score: G.score }));
+    },
+    login() { return call(r => r.user.login()); },
+  };
+})();
+function newGame() { G.score = 0; G.eaten = []; G.nights = 0; G.hearts = 3; setupNight(1); G.mode = 'street'; showHUD(true); AU.setMusic(.2); toast('Find the Reader. Two houses have a reading lamp on.', 4); RGX.start(); }
+function continueGame() { const r = RGX.save.run; if (!r) return newGame(); G.score = r.score; G.eaten = r.eaten || []; G.nights = r.nights || 0; G.hearts = r.hearts || 3; setupNight(r.night); G.mode = 'street'; showHUD(true); updHearts(); AU.setMusic(.2); toast(`Night ${G.night}. Picking up where you left off.`, 3.5); RGX.start(); }
 
 /* ---------- helpers ---------- */
 function hurt(fromX, why) {
@@ -2854,7 +2889,7 @@ function updateRoom(dt) {
   if (!r.bitten && t >= 2.55) {
     r.bitten = true; AU.crunch(); G.cam.shake = .25;
     let pts = b.pts; if (pts === 'rand') { pts = Math.round(mr(0, 200)); r.stars = pts >= 100 ? 1 : 0; }
-    r.pts = pts; G.score += pts; G.eaten.push(b.name);
+    r.pts = pts; G.score += pts; G.eaten.push(b.name); RGX.taste(r.type);
     if (b.fx === 'heart') { if (G.hearts < 3) { G.hearts++; AU.heart(); } updHearts(); }
     if (b.fx === 'escape') { G.unlocked = true; }
     for (let k = 0; k < 10; k++) emitRoom('crumb', RX + 236, RY + 160, mr(-120, 60), mr(80, 220), 1.2);
@@ -2929,7 +2964,7 @@ function nightClear() {
   $('clearh').textContent = `Night ${G.night} survived`;
   $('clearwhy').textContent = 'Back in the ground before sunrise. Mostly full.';
   $('cleartbl').innerHTML = `<tr><td>Time left before dawn</td><td>${Math.round(G.dawnT)}s</td></tr><tr><td>Dawn bonus</td><td>+${bonus}</td></tr><tr><td>Score</td><td>${G.score}</td></tr><tr><td>Next night</td><td>faster dawn, more watch</td></tr>`;
-  UI.clear.classList.remove('hidden'); saveHi();
+  UI.clear.classList.remove('hidden'); saveHi(); RGX.stop(); RGX.checkpoint(); RGX.submit();
 }
 function gameOver(why) {
   if (G.mode === 'over') return;
@@ -2938,6 +2973,16 @@ function gameOver(why) {
   $('overtbl').innerHTML = `<tr><td>Score</td><td>${G.score}</td></tr><tr><td>Brains eaten</td><td>${G.eaten.length}</td></tr><tr><td>Nights survived</td><td>${G.nights}</td></tr><tr><td>High score</td><td>${HI}</td></tr>`;
   $('overeaten').textContent = G.eaten.length ? 'Tonight’s menu: ' + G.eaten.join(', ') + '.' : 'You ate nothing. A critic with no reviews.';
   UI.over.classList.remove('hidden'); showHUD(false);
+  RGX.stop(); RGX.endRun(); postScore();
+}
+async function postScore() {
+  const el = $('overrg'); if (!el) return; if (!window.rg) { el.textContent = ''; return; }
+  if (G.score <= 0) { el.textContent = ''; return; }
+  el.textContent = 'Posting your score to RookieGamers…';
+  const r = await RGX.submit();
+  if (r && r.ok) el.textContent = `RookieGamers board: #${r.rank}${r.best > G.score ? ` · your best ${r.best}` : ' · new personal best'}`;
+  else if (r && r.signin) el.textContent = 'Press L to sign in to RookieGamers and post this score.';
+  else el.textContent = '';
 }
 function saveHi() { if (G.score > HI) { HI = G.score; try { localStorage.setItem('msr_hi', HI); } catch (e) { } } }
 
@@ -3115,12 +3160,13 @@ function update(dt) {
     case 'title':
       G.titleT += dt; G.cam.x = lerp(1000, WORLD_W - 1100, .5 - .5 * Math.cos(G.titleT * .035)); G.cam.y = 260;
       PL.hidden = true; PL.inv = 99; updEnemies(dt);
-      if (CONFIRM()) { AU.init(); UI.title.classList.add('hidden'); fadeTo(newGame, .2); G.mode = 'starting'; }
+      if (KEY.hit.has('C') && RGX.save.run) { AU.init(); UI.title.classList.add('hidden'); fadeTo(continueGame, .2); G.mode = 'starting'; }
+      else if (CONFIRM()) { AU.init(); UI.title.classList.add('hidden'); fadeTo(newGame, .2); G.mode = 'starting'; }
       break;
     case 'street': updateStreet(dt); break;
     case 'room': updateRoom(dt); break;
-    case 'clear': if (CONFIRM()) { UI.clear.classList.add('hidden'); fadeTo(() => { setupNight(G.night + 1); G.mode = 'street'; toast(`Night ${G.night}. Dawn comes faster.`, 3); }); G.mode = 'starting'; } break;
-    case 'over': if (CONFIRM()) { UI.over.classList.add('hidden'); fadeTo(newGame); G.mode = 'starting'; } break;
+    case 'clear': if (CONFIRM()) { UI.clear.classList.add('hidden'); fadeTo(() => { setupNight(G.night + 1); G.mode = 'street'; toast(`Night ${G.night}. Dawn comes faster.`, 3); RGX.start(); }); G.mode = 'starting'; } break;
+    case 'over': if (KEY.hit.has('G') && window.rg) { RGX.login().then(u => { if (u) postScore(); }); } if (CONFIRM()) { UI.over.classList.add('hidden'); fadeTo(newGame); G.mode = 'starting'; } break;
   }
 }
 function draw(dt) {
@@ -3191,6 +3237,8 @@ async function boot() {
   setupNight(1);
   UI.load.textContent = '';
   UI.press.textContent = 'press Enter or Space'; UI.press.classList.remove('wait');
+  await Promise.race([RGX.init(), new Promise(k => setTimeout(k, 4000))]); { const c = $('cont'); if (c && RGX.save.run) c.textContent = `C: continue from night ${RGX.save.run.night} (score ${RGX.save.run.score})`; }
+  UI.hiline.textContent = HI ? `High score: ${HI}` : '';
   G.mode = 'title'; G.cam.x = 1000;
   last = performance.now();
   requestAnimationFrame(loop);

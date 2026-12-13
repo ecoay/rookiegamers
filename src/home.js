@@ -47,6 +47,7 @@ const P = {
   swap: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
   sword: '<path d="M14.5 3H21v6.5L10 20.5 3.5 14z"/><path d="m6 17-3 4M7.5 13l3.5 3.5"/>',
   sim: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
+  studio: '<path d="M4 20V9l8-5 8 5v11z"/><path d="M9.5 20v-5h5v5M8 11h2M14 11h2"/>',
   party: '<path d="m4 20 4.5-12L16 15.5z"/><path d="M14 4.5c.5 1.5 0 2.5-1 3M19 9.5c-1.5-.5-2.5 0-3 1M17 3l.5 1.5M20.5 6.5 19 7"/>',
 };
 export const icon = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
@@ -93,7 +94,7 @@ ${tags.length ? `<div class="tags">${tags.map(t => `<span>${esc(t.replace(/\b\w/
 export function rail(me, active) {
   const items = [
     ['/', 'Discover', 'compass'], ['/?sort=new', 'New Games', 'flame'], ['/?cat=multiplayer', 'Multiplayer', 'users'],
-    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/hackathons', 'Hacka\u00adthons', 'star'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Publish', 'wand'],
+    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/hackathons', 'Hacka\u00adthons', 'star'], ['/studios', 'Studios', 'studio'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Publish', 'wand'],
   ];
   return `<aside class="rail" aria-label="Sections">
 ${items.map(([h, l, ic]) => `<a href="${esc(h)}"${h === active ? ' class="on" aria-current="page"' : ''}>${icon(ic)}<span>${l}</span></a>`).join('')}

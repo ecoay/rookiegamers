@@ -1597,9 +1597,16 @@ const BRAINS = {
   librarian:  { name: 'Librarian', pts: 400, line: 'Organized. Substantial. Told me to chew quieter.', tier: 'good', stars: 4, tell: 'night', acc: ['#6fa88a'] },
   reader:     { name: 'Reader', pts: 500, line: 'Holy shit. Something in here connected to something else.', tier: 'reader', stars: 5, tell: 'lamp', acc: ['#ffb347'], fx: 'escape', fxText: 'The cemetery gate is open. Run.' },
   insomniac:  { name: 'Insomniac', pts: 30, line: 'Light was on. Kitchen was closed. Just reheating an argument from 2009.', tier: 'lamp', stars: 1, tell: 'lamp', acc: ['#ffb347'] },
+  liberal:    { name: 'Liberal', pts: 35, line: 'Tastes like equality. Every bite exactly the same, and I still felt guilty taking seconds.', tier: 'junk', stars: 1, tell: 'tv', acc: ['#5a9cff'] },
+  maga:       { name: 'MAGA uncle', pts: 35, line: 'Tastes like freedom and gas-station jerky. Says the bite was rigged.', tier: 'junk', stars: 1, tell: 'tv', acc: ['#ff4a4a'] },
+  soccermom:  { name: 'Soccer mom', pts: 40, line: 'Liquor and regrets. Mostly liquor, served in a forty-ounce tumbler.', tier: 'junk', stars: 1, tell: 'phone', acc: ['#ff9ad0'], fx: 'tipsy', fxText: 'You walk it off for 8 seconds.' },
+  businessman:{ name: 'Businessman', pts: 25, line: 'Heard every thought in his head. Honestly, I did him a favor.', tier: 'junk', stars: 1, tell: 'laptop', acc: ['#9ab0c8'] },
+  troll:      { name: 'Internet troll', pts: 5, line: 'Tastes like incel and a lack of attention. Left a one-star review of my chewing.', tier: 'junk', stars: 0, tell: 'monitor', acc: ['#c0ff4a'] },
+  flatearth:  { name: 'Flat-earther', pts: 15, line: 'Went all the way around the skull. Never found the edge.', tier: 'junk', stars: 0, tell: 'monitor', acc: ['#4ad0ff'] },
+  podcast:    { name: 'Podcast bro', pts: 10, line: 'Three hours of content, zero minutes of substance. Stopped halfway for an ad read.', tier: 'junk', stars: 0, tell: 'rgb', acc: ['#ff8a3a'] },
   prompt:     { name: 'Prompt engineer', pts: 1, line: 'Asked for original thought. Got three slingshot games and a fucking maze.', tier: 'special', stars: 0, tell: 'laptop', acc: ['#b07cff'] },
 };
-const JUNK = ['tiktok', 'antiai', 'linkedin', 'hoa', 'influencer', 'crypto'], MID = ['gym', 'gamedev', 'gamer', 'speedrunner', 'grandma'], GOOD = ['bookclub', 'librarian'];
+const JUNK = ['tiktok', 'antiai', 'linkedin', 'hoa', 'influencer', 'crypto', 'liberal', 'maga', 'soccermom', 'businessman', 'troll', 'flatearth', 'podcast'], MID = ['gym', 'gamedev', 'gamer', 'speedrunner', 'grandma'], GOOD = ['bookclub', 'librarian'];
 
 /* how a sleeper looks on the pillow */
 const SLEEPER = {
@@ -1619,6 +1626,13 @@ const SLEEPER = {
   reader: { skin: '#d8a888', hair: '#2a2020', acc: 'glasses', quilt: '#8a6a3a' },
   insomniac: { skin: '#d8c0b0', hair: '#5a4a4a', acc: 'awake', quilt: '#5a5a6a' },
   prompt: { skin: '#f0d0b8', hair: '#2a2a3a', acc: 'side', quilt: '#5a4a7a' },
+  liberal: { skin: '#f0c8a8', hair: '#7a5a3a', acc: 'glasses', quilt: '#6a8ac8' },
+  maga: { skin: '#f0b898', hair: '#c8b8a0', acc: 'cap2', quilt: '#8a2a2a' },
+  soccermom: { skin: '#f4c8b0', hair: '#e8c070', acc: 'eyemask', quilt: '#e8a8c8' },
+  businessman: { skin: '#e8c0a0', hair: '#3a3030', acc: 'side', quilt: '#3a4050' },
+  troll: { skin: '#e8d8c8', hair: '#4a3a2a', acc: 'headset', quilt: '#3a3a2a' },
+  flatearth: { skin: '#d8a888', hair: '#6a5a4a', acc: 'beard', quilt: '#3a5a6a' },
+  podcast: { skin: '#e0b090', hair: '#1a1410', acc: 'headset', quilt: '#5a3a2a' },
 };
 
 /* light per room: where it is, what colour, how it moves */
@@ -1639,6 +1653,13 @@ const ROOMLIGHT = {
   reader: { kind: 'lamp', x: 350, y: 180, r: 640, i: 2.0 },
   insomniac: { kind: 'lamp', x: 350, y: 180, r: 640, i: 2.0 },
   prompt: { kind: 'laptop', x: 160, y: 168, r: 300, i: 1.5 },
+  liberal: { kind: 'tv', x: -230, y: 150, r: 520, i: 1.5 },
+  maga: { kind: 'tv', x: -230, y: 150, r: 520, i: 1.6 },
+  soccermom: { kind: 'phone', x: 196, y: 132, r: 260, i: 1.5 },
+  businessman: { kind: 'laptop', x: -250, y: 150, r: 420, i: 1.5 },
+  troll: { kind: 'monitor', x: -250, y: 175, r: 520, i: 1.6 },
+  flatearth: { kind: 'monitor', x: -250, y: 165, r: 480, i: 1.5 },
+  podcast: { kind: 'rgb', x: -250, y: 140, r: 560, i: 1.6 },
 };
 
 /* =====================================================================
@@ -1780,6 +1801,7 @@ function headCanvas(type) {
   if (a === 'glasses') { x.lineWidth = 2.4; x.strokeStyle = '#17121d'; x.beginPath(); x.ellipse(cx - 8 * K, cy - 16 * K, 10 * K, 7 * K, 0, 0, TAU); x.stroke(); }
   if (a === 'earbuds') { dab(x, cx + 14 * K, cy + 4 * K, 5 * K, '#f4f4f4'); line(x, [[cx + 14 * K, cy + 8 * K], [cx + 4 * K, cy + 34 * K], [cx - 20 * K, cy + 40 * K]], 1.4, '#f4f4f4'); }
   if (a === 'cap') paint(x, blobPts(cx + 20 * K, cy, 26 * K, 36 * K, .05, 14), H('#2a2a2a'), { d: .3, ink: 2.2, tex: (x) => hand(x, '₿', cx + 26 * K, cy, 18 * K, '#e8c04a') });
+  if (a === 'cap2') paint(x, blobPts(cx + 20 * K, cy, 26 * K, 36 * K, .05, 14), H('#c82a2a'), { d: .3, ink: 2.2 });
   if (a === 'beanie') paint(x, blobPts(cx + 22 * K, cy, 24 * K, 36 * K, .06, 14), H('#8a5a3a'), { d: .4, dir: 1.57, ink: 2.2 });
   if (a === 'headband') paint(x, rect(cx + 8 * K, cy - 36 * K, 10 * K, 72 * K, .8), H('#ff7a3a'), { d: .5, ink: 2 });
   if (a === 'eyemask') paint(x, blobPts(cx - 10 * K, cy - 16 * K, 16 * K, 9 * K, .05, 12), H('#f0a8c8'), { d: .5, ink: 2, tex: (x, b) => hand(x, '✦', (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, 12 * K, '#fff') });
@@ -1824,6 +1846,15 @@ function propSet(type) {
     else { P_(30, 30, 1.5, (x, K, w, h) => { paint(x, rect(4, 6, w - 10, h - 8, .4), H('#efe3c8'), { d: .5, ink: 2 }); line(x, [[w - 6, 10], [w, 14], [w - 6, 20]], 2); for (let k = 0; k < 3; k++) line(x, [[8 + k * 5, 4], [10 + k * 5, -4 + 4]], 1, 'rgba(255,255,255,.5)'); }, 384, 100, -160); wallNote('RE: RE: RE:\nabout 2009', -260, 310, '#efe3c8', 110, 60, .03); }
   }
   if (type === 'prompt') { P_(84, 58, 1.5, (x, K, w, h) => { paint(x, polyPts([[6, h - 8], [14, 4], [w - 14, 4], [w - 6, h - 8]], .4), H('#2a2a32'), { d: .4, ink: 2 }); x.fillStyle = '#e8dcff'; x.fillRect(20, 10, w - 40, h - 28); for (let k = 0; k < 3; k++) paint(x, rect(k % 2 ? 40 : 24, 13 + k * 9, 30, 6, .2), H(k % 2 ? '#b07cff' : '#ffffff'), { d: .8, ink: .8, shade: 0 }); paint(x, rect(0, h - 10, w, 8, .4), H('#3a3a44'), { d: .4, ink: 1.6 }); }, 160, 150, -70, 1); wallNote('be\ncreative', -260, 300, '#f4e06a', 70, 56); wallNote('make it\npop', -160, 340, '#ff9ab0', 70, 56); wallNote('no\nmazes', -330, 380, '#9ad0ff', 64, 50); }
+  const laptop = (txt, scr = '#bfe0ff', ink = '#2f4a7a') => { desk(); P_(90, 60, 1.4, (x, K, w, h) => { paint(x, polyPts([[10, h - 8], [18, 6], [w - 18, 6], [w - 10, h - 8]], .4), H('#2a2a32'), { d: .4, ink: 2 }); x.fillStyle = scr; x.fillRect(24, 12, w - 48, h - 30); hand(x, txt, w / 2, h / 2 - 4, 11, ink); paint(x, rect(0, h - 10, w, 8, .4), H('#3a3a44'), { d: .4, ink: 1.6 }); }, -250, 108, -168, 1); };
+  const mug = (col, label, px, py) => P_(40, 52, 1.4, (x, K, w, h) => { paint(x, rect(6, 6, w - 16, h - 10, .8), H(col), { d: .4, ink: 2, lt: [0, 8] }); x.lineWidth = 4; x.strokeStyle = '#17121d'; x.beginPath(); x.arc(w - 10, h / 2, 9, -1.3, 1.3); x.stroke(); if (label) hand(x, label, w / 2 - 4, h / 2, 9, '#17121d'); }, px, py, -150);
+  if (type === 'liberal') { dresser(-240); tv(-230, 108); wallNote('IN THIS HOUSE\nWE BELIEVE\n(everything)', -40, 330, '#efe3c8', 130, 80, .02); nightstand('#6a5a4a'); mug('#d8e8c0', 'oat', 352, 100); }
+  if (type === 'maga') { dresser(-240); tv(-230, 108); wallNote('DO YOUR\nOWN\nRESEARCH', -40, 330, '#f4f0e0', 110, 80, .05); nightstand('#5a3a2a'); P_(60, 30, 1.5, (x, K, w, h) => { paint(x, blobPts(w * .45, h * .62, w * .36, h * .4, .05, 14), H('#c82a2a'), { d: .3, ink: 2.2 }); paint(x, polyPts([[w * .55, h * .78], [w * .98, h * .86], [w * .94, h * .98], [w * .5, h * .95]], .3), H('#a82020'), { d: .4, ink: 1.8 }); }, 352, 100, -150); }
+  if (type === 'soccermom') { phone('#ff9ad0'); nightstand('#6a4a5a'); P_(44, 96, 1.4, (x, K, w, h) => { paint(x, polyPts([[6, 18], [w - 6, 18], [w - 10, h - 4], [10, h - 4]], .6), H('#f4a8d0'), { d: .3, dir: 1.57, ink: 2.2, lt: [0, 10] }); paint(x, rect(8, 6, w - 16, 14, .4), H('#e0e0e8'), { d: .4, ink: 1.8 }); line(x, [[w * .6, 6], [w * .7, -14 + 6]], 3, '#e0e0e8'); }, 330, 100, -150); P_(70, 70, 1.3, (x, K, w, h) => { paint(x, blobPts(w / 2, h / 2, w * .42, h * .42, .04, 18), H('#f4f4f4'), { d: .3, ink: 2.4 }); for (const [a2, r2] of [[0, 0], [1, .55], [2.6, .55], [4.2, .55], [5.4, .55]]) paint(x, blobPts(w / 2 + Math.cos(a2) * r2 * w * .4, h / 2 + Math.sin(a2) * r2 * h * .4, 7, 7, .1, 6), H('#1a1a22'), { d: .5, ink: 1 }); }, -260, 0, -120); wallNote('PRACTICE\n6:45 AM\n(wine 7:00)', -250, 320, '#ffd0e8', 110, 76, .04); }
+  if (type === 'businessman') { laptop('Q4 synergy'); P_(110, 70, 1.3, (x, K, w, h) => { paint(x, rect(6, 14, w - 12, h - 18, .8), H('#5a3a2a'), { d: .3, ink: 2.4, lt: [10, 0] }); paint(x, rect(w / 2 - 18, 4, 36, 14, .4), H('#3a2a1a'), { d: .4, ink: 2 }); dab(x, w / 2, h * .5, 4, '#e8c86a'); }, 300, 0, -120); wallNote('CIRCLE\nBACK', -360, 320, '#efe3c8', 90, 60, .02); }
+  if (type === 'troll') { desk(); monitor((x, w, h) => { hand(x, 'ur wrong', w / 2, h * .25, 12, '#c0ff4a', 0, 'bold 12px monospace'); hand(x, 'ratio', w / 2, h * .45, 12, '#c0ff4a', 0, 'bold 12px monospace'); hand(x, 'cope', w / 2, h * .62, 11, '#ff6a6a', 0, 'bold 11px monospace'); }, '#0a0a10', -250, 1.2); for (let k = 0; k < 4; k++) P_(22, 44, 1.4, (x, K, w, h) => { paint(x, rect(3, 3, w - 6, h - 6, .6), H(pick(['#c0ff4a', '#3ad0ff', '#ff4ad0'])), { d: .4, ink: 1.8, lt: [0, 6] }); }, -130 + k * 26 + R(-4, 4), 0, -120 + k); wallNote('1 STAR', -360, 300, '#f4e06a', 70, 50); }
+  if (type === 'flatearth') { desk(); monitor((x, w, h) => { x.strokeStyle = '#4ad0ff'; x.lineWidth = 3; x.beginPath(); x.ellipse(w / 2, h * .38, w * .32, h * .08, 0, 0, TAU); x.stroke(); hand(x, 'THE TRUTH', w / 2, h * .6, 11, '#fff'); }, '#0a1420', -250, 1.2); wallNote('WAKE\nUP', -360, 300, '#f4e06a', 70, 56); P_(120, 120, 1.2, (x, K, w, h) => { x.save(); x.translate(w / 2, h / 2); x.rotate(.1); paint(x, rect(-w * .42, -h * .42, w * .84, h * .84, .6), H('#e8dcc0'), { d: .4, ink: 2 }); for (let k = 0; k < 6; k++) line(x, [[-w * .3 + R(0, 20), -h * .3 + R(0, h * .6)], [w * .3 - R(0, 20), -h * .3 + R(0, h * .6)]], 2, '#c82a2a'); x.restore(); }, -40, 270, -205); }
+  if (type === 'podcast') { desk(); P_(70, 120, 1.3, (x, K, w, h) => { line(x, [[w / 2, h], [w / 2, h * .45]], 4, '#2a2a32'); line(x, [[w / 2 - 22, h - 3], [w / 2 + 22, h - 3]], 4, '#2a2a32'); paint(x, blobPts(w / 2, h * .3, 15, 26, .05, 14), H('#3a3a44'), { d: .3, ink: 2.4, tex: (x, b) => { for (let k = b[1] + 6; k < b[3]; k += 6) inkSeg(x, b[0] + 4, k, b[2] - 4, k, 1, 'rgba(255,255,255,.3)'); } }); }, -250, 108, -165); wallNote('EP 412:\nTHE\nGRINDSET', -360, 320, '#ff8a3a', 100, 76, .03); wallNote('just\nasking\nquestions', -150, 340, '#efe3c8', 90, 66, .05); }
   return out;
 }
 
@@ -2571,7 +2602,7 @@ function setupNight(n) {
   S.houses.forEach((h, i) => { h.type = types[i]; h.tell = BRAINS[h.type].tell; h.eaten = false; h.glowS.tex = ART.winGlow[h.tell]; h.mark.vis = false; h.inten = 0; });
   S.gateGlow.alpha = 0;
   Object.assign(PL, { x: 230, y: 0, level: 0, face: 1, state: 'idle', vx: 0, kb: 0, inv: 1.2, hidden: false, crouch: false });
-  G.fx.wobble = G.fx.slow = G.fx.creep = 0;
+  G.fx.wobble = G.fx.slow = G.fx.creep = G.fx.tipsy = 0;
   // the watch: night 1 is two patrols and one dog; each night adds speed, count, dogs
   G.patrols = []; G.dogs = [];
   const street = 1 + Math.floor(n / 2), roof = 1 + Math.floor((n - 1) / 2), spd = 52 + 12 * (n - 1);
@@ -2611,9 +2642,9 @@ function updateStreet(dt) {
   P.inv = Math.max(0, P.inv - dt);
   let L = KEY.down.has('L'), Rt = KEY.down.has('R');
   const U = KEY.down.has('U'), D = KEY.down.has('D'), Uh = KEY.hit.has('U'), Dh = KEY.hit.has('D');
-  if (fx.wobble > 0) { P.wobT -= dt; if (P.wobT <= 0) { P.wobT = mr(.35, .9); P.wobSwap = MR() < .45; } if (P.wobSwap) [L, Rt] = [Rt, L]; }
+  if (fx.wobble > 0 || fx.tipsy > 0) { P.wobT -= dt; if (P.wobT <= 0) { P.wobT = mr(.35, .9); P.wobSwap = MR() < .45; } if (P.wobSwap) [L, Rt] = [Rt, L]; }
   else P.wobSwap = false;
-  let spd = 150 * (fx.slow > 0 ? .45 : 1) * (fx.creep > 0 ? 1.65 : 1) * (fx.wobble > 0 ? (.75 + .35 * Math.sin(G.t * 9)) : 1);
+  let spd = 150 * (fx.slow > 0 ? .45 : 1) * (fx.creep > 0 ? 1.65 : 1) * (fx.wobble > 0 || fx.tipsy > 0 ? (.75 + .35 * Math.sin(G.t * 9)) : 1);
   // scope creep: unrequested features
   if (fx.creep > 0) { P.creepT -= dt; if (P.creepT <= 0) { P.creepT = mr(.7, 1.6); P.creepV = mpick([-1, 1]) * mr(160, 260); if (MR() < .3) P.face *= -1; } }
   P.creepV *= Math.pow(.02, dt);
@@ -2792,6 +2823,7 @@ function exitRoom() {
     G.wash.tj = 0; G.wash.tg = 0;
     const b = r.b;
     if (b.fx === 'wobble') { G.fx.wobble = 10; AU.earworm(10); toast('It will not leave.', 2); }
+    if (b.fx === 'tipsy') { G.fx.tipsy = 8; toast('Walk it off.', 2); }
     if (b.fx === 'slow') { G.fx.slow = 10; toast('Heavy. So heavy.', 2); }
     if (b.fx === 'creep') { G.fx.creep = 10; toast('Scope creep.', 2); }
     if (b.fx === 'escape') { S.gateGlow.alpha = 1; AU.gate(); toast('The cemetery gate lamp is lit. Get there before dawn. →', 4); }
@@ -2852,7 +2884,7 @@ function updHUD() {
   const dp = G.dawnT / G.dawnMax;
   UI.dawnfill.style.width = (dp * 100).toFixed(2) + '%'; UI.dawn.classList.toggle('late', dp < .3);
   const fx = [];
-  if (G.fx.wobble > 0) fx.push('♪ earworm ' + Math.ceil(G.fx.wobble) + 's'); if (G.fx.slow > 0) fx.push('slow ' + Math.ceil(G.fx.slow) + 's'); if (G.fx.creep > 0) fx.push('scope creep ' + Math.ceil(G.fx.creep) + 's');
+  if (G.fx.wobble > 0) fx.push('♪ earworm ' + Math.ceil(G.fx.wobble) + 's'); if (G.fx.tipsy > 0) fx.push('tipsy ' + Math.ceil(G.fx.tipsy) + 's'); if (G.fx.slow > 0) fx.push('slow ' + Math.ceil(G.fx.slow) + 's'); if (G.fx.creep > 0) fx.push('scope creep ' + Math.ceil(G.fx.creep) + 's');
   const status = G.unlocked ? 'The gate is open. Get to the cemetery →' : 'Find the Reader. Window light is the tell.';
   const key = [G.score, status, G.night, fx.join(' · '), AU.muted, PL.hidden].join('|');
   if (key === lastHud) return; lastHud = key;

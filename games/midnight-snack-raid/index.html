@@ -238,31 +238,61 @@ function brush(x, px, py, ang, len, w, col, a = 1) {
    lighter toward the light, then an ink outline drawn twice by an unsteady hand. */
 function paint(x, sh, base, o = {}) {
   const b = o.bb || bb(sh);
+  const bw = b[2] - b[0], bh = b[3] - b[1];
   x.save(); P(x, sh); x.clip();
-  x.fillStyle = css(base, o.bl || 0); x.fillRect(b[0] - 3, b[1] - 3, b[2] - b[0] + 6, b[3] - b[1] + 6);
-  const area = (b[2] - b[0]) * (b[3] - b[1]);
+  // underpainting: a soft gradient, light from the moon (upper right)
+  const ug = x.createLinearGradient(b[2], b[1], b[0], b[3]);
+  ug.addColorStop(0, css(base, (o.lt ? o.lt[0] : 10) * .6 + 4)); ug.addColorStop(1, css(base, -(o.lt ? o.lt[0] : 10) * .6 - 6, 1, 4, -4));
+  x.fillStyle = ug; x.fillRect(b[0] - 3, b[1] - 3, bw + 6, bh + 6);
+  const area = bw * bh;
   const n = Math.min(o.max || 3500, Math.round(area * (o.d ?? .022)));
   const dir = o.dir ?? -.35, dj = o.dj ?? .45, L = o.len || [6, 20], Wd = o.w || [2, 6], jit = o.j ?? 1, lt = o.lt || [10, 0];
   for (let i = 0; i < n; i++) {
     const px = R(b[0], b[2]), py = R(b[1], b[3]);
-    const ty = (py - b[1]) / (b[3] - b[1] + 1e-6), tx = (px - b[0]) / (b[2] - b[0] + 1e-6);
-    const dl = lt[0] * (.5 - ty) * 2 + lt[1] * (.5 - tx) * 2;
-    brush(x, px, py, dir + R(-dj, dj), R(L[0], L[1]), R(Wd[0], Wd[1]), css(base, dl + R(-7, 7) * jit, R(.3, .7), R(-6, 6) * jit, R(-8, 8) * jit));
+    const ty = (py - b[1]) / (bh + 1e-6), tx = (px - b[0]) / (bw + 1e-6);
+    const dl = lt[0] * (.5 - ty) * 2 + lt[1] * (.5 - tx) * 2 + (tx - .5) * 6;
+    // warm in the light, cool in the shade: painters' temperature shift
+    const dh = (dl > 0 ? -4 : 6) + R(-7, 7) * jit;
+    brush(x, px, py, dir + R(-dj, dj), R(L[0], L[1]), R(Wd[0], Wd[1]), css(base, dl + R(-7, 7) * jit, R(.3, .7), dh, R(-9, 9) * jit));
   }
   if (o.tex) o.tex(x, b);
-  if (o.shade !== 0) { // soft form shadow at the bottom edge
-    const g = x.createLinearGradient(0, b[1], 0, b[3]);
-    g.addColorStop(0, 'rgba(255,240,210,' + (o.hi ?? .06) + ')'); g.addColorStop(.55, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(20,10,40,' + (o.shade ?? .22) + ')');
-    x.fillStyle = g; x.fillRect(b[0] - 3, b[1] - 3, b[2] - b[0] + 6, b[3] - b[1] + 6);
+  if (o.shade !== 0) {
+    // form shadow, lower left, glazed in a cool violet
+    const g = x.createRadialGradient(b[2] - bw * .15, b[1] + bh * .1, 0, b[2] - bw * .15, b[1] + bh * .1, Math.hypot(bw, bh) * 1.05);
+    g.addColorStop(0, 'rgba(255,244,220,' + (o.hi ?? .1) + ')'); g.addColorStop(.5, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(28,16,56,' + (o.shade ?? .32) + ')');
+    x.fillStyle = g; x.fillRect(b[0] - 3, b[1] - 3, bw + 6, bh + 6);
+  }
+  if (o.rim !== 0 && bw > 14) {
+    // moon rim light hugging the upper-right edge
+    const rg = x.createLinearGradient(b[0] + bw * .3, b[3] - bh * .3, b[2], b[1]);
+    rg.addColorStop(0, 'rgba(150,180,240,0)'); rg.addColorStop(1, o.rimC || 'rgba(170,195,250,.6)');
+    x.save(); x.globalCompositeOperation = 'screen'; x.strokeStyle = rg; x.lineWidth = (o.rimW ?? 2.4) * 2; P(x, sh); x.stroke(); x.restore();
   }
   x.restore();
   if (o.ink !== 0) inkLine(x, sh, o.ink ?? 2.4, o.inkA ?? .88, o.inkC);
 }
+/* dense polyline along a shape, for brush-ink outlines */
+function flatten(sh) {
+  const p = sh.pts, n = p.length, out = [];
+  if (!sh.s) { for (let i = 0; i <= n; i++) { const a = p[i % n], c = p[(i + 1) % n]; if (i === n) { out.push(a); break; } for (let t = 0; t < 1; t += .25) out.push([lerp(a[0], c[0], t), lerp(a[1], c[1], t)]); } return out; }
+  for (let i = 0; i < n; i++) {
+    const a = p[(i + n - 1) % n], c = p[i], d = p[(i + 1) % n];
+    const m0 = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2], m1 = [(c[0] + d[0]) / 2, (c[1] + d[1]) / 2];
+    for (let t = 0; t < 1; t += .2) { const u = 1 - t; out.push([u * u * m0[0] + 2 * u * t * c[0] + t * t * m1[0], u * u * m0[1] + 2 * u * t * c[1] + t * t * m1[1]]); }
+  }
+  out.push(out[0]); return out;
+}
+/* ink with a brush: thicker on the shadow side (lower left), thin and broken in the light */
 function inkLine(x, sh, w = 2.4, a = .88, col = '#17121d') {
-  x.save(); x.lineJoin = 'round'; x.lineCap = 'round'; x.strokeStyle = col;
-  for (let k = 0; k < 2; k++) {
-    x.globalAlpha = a * (k ? .4 : 1); x.lineWidth = w * (k ? .55 : 1) * R(.85, 1.15);
-    x.translate(R(-.8, .8), R(-.8, .8)); P(x, sh); x.stroke();
+  if (typeof sh === 'function') { x.save(); x.strokeStyle = col; x.globalAlpha = a; x.lineWidth = w; sh(x); x.stroke(); x.restore(); return; }
+  const pts = flatten(sh); const b = bb(sh), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, rr = Math.max(1, Math.hypot(b[2] - b[0], b[3] - b[1]) / 2);
+  x.save(); x.lineCap = 'round'; x.strokeStyle = col; x.globalAlpha = a;
+  const ph = R(0, TAU);
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+    const side = ((cx - x0) + (y0 - cy)) / rr;            // +1 on the lower-left, -1 upper-right
+    const k = clamp(.75 + side * .45 + Math.sin(i * .37 + ph) * .18, .28, 1.5);
+    x.lineWidth = w * k; x.beginPath(); x.moveTo(x0, y0); x.lineTo(x1, y1); x.stroke();
   }
   x.restore();
 }
@@ -428,8 +458,7 @@ function midCanvas() {
   for (let t = 0; t < 34; t++) {
     const tx = R(0, w), ty = h - R(120, 220) * K, tr = R(50, 110) * K;
     x.fillStyle = '#141a24'; x.fillRect(tx - 5 * K, ty, 10 * K, h - ty);
-    for (let i = 0; i < 200; i++) { const a = R(0, TAU), r = Math.sqrt(rnd()) * tr; const ly = ty + Math.sin(a) * r * .8; dab(x, tx + Math.cos(a) * r, ly, R(4, 10) * K, css(leaf, (ty - ly) / tr * 10 + R(-5, 5), 1, R(-10, 10)), R(.5, .9)); }
-    for (let i = 0; i < 26; i++) { const a = R(-2.6, -.6), r = tr * R(.7, 1); dab(x, tx + Math.cos(a) * r, ty + Math.sin(a) * r * .8, R(3, 6) * K, 'rgba(140,170,210,.35)'); }
+    foliage(x, tx, ty, tr, tr * .8, leaf, 340, 9 * K);
   }
   // poles and wires
   const poles = []; for (let p = 120 * K; p < w; p += R(420, 560) * K) poles.push(p);
@@ -463,96 +492,6 @@ function groundCanvas(seed) {
   return c;
 }
 
-/* one house. World size (HW+40) x 560; the house's left edge is 20 units in. */
-function houseCanvas(i, st) {
-  srand(1000 + i * 77);
-  const K = 1.3, WW = HW + 40, HH = 560, { c, x } = mk(WW * K, HH * K);
-  const X = u => (u + 20) * K, Y = v => (HH - v) * K;
-  const sid = H(st.siding), roof = H(st.roof), trim = H('#e6dcc4'), door = H(st.door);
-  // upper storey
-  const up = DECK + R(130, 160), roofTop = up + R(70, 105);
-  paint(x, polyPts([[X(12), Y(DECK)], [X(12), Y(up)], [X(HW - 12), Y(up)], [X(HW - 12), Y(DECK)]], 1.4), sid,
-    { d: .03, dir: 0, dj: .12, len: [12, 36], lt: [10, 4], tex: (x, b) => { for (let yy = b[1] + 14; yy < b[3]; yy += 13 * K) { inkSeg(x, b[0], yy, b[2], yy + R(-1, 1), 1, 'rgba(20,15,30,.35)'); inkSeg(x, b[0], yy + 2, b[2], yy + 2, 1, 'rgba(255,240,210,.12)'); } } });
-  // roof
-  if (st.roofKind === 0) {
-    paint(x, polyPts([[X(-6), Y(up - 4)], [X(HW / 2), Y(roofTop)], [X(HW + 6), Y(up - 4)]], 1.6), roof, { d: .05, dir: .3, lt: [12, 0],
-      tex: (x, b) => { for (let yy = b[1]; yy < b[3]; yy += 11 * K) for (let xx = b[0] + ((yy / 11) % 2) * 9; xx < b[2]; xx += 18 * K) inkSeg(x, xx, yy, xx, yy + 9 * K, 1, 'rgba(10,8,16,.35)'); } });
-  } else if (st.roofKind === 1) {
-    paint(x, polyPts([[X(-6), Y(up - 4)], [X(20), Y(roofTop - 30)], [X(HW / 2), Y(roofTop)], [X(HW - 20), Y(roofTop - 30)], [X(HW + 6), Y(up - 4)]], 1.6), roof, { d: .05, dir: .3, lt: [12, 0] });
-  } else {
-    paint(x, polyPts([[X(4), Y(up - 2)], [X(4), Y(up + 34)], [X(HW - 4), Y(up + 34)], [X(HW - 4), Y(up - 2)]], 1.4), roof, { d: .05, dir: 0, lt: [8, 0] });
-    for (let k = 10; k < HW; k += 24) paint(x, rect(X(k), Y(up + 44), 12 * K, 12 * K, .6), roof, { d: .2, ink: 1.2 });
-  }
-  // attic round window, dark
-  const ax = HW * (st.ladderLeft ? .62 : .38), ay = up - 62;
-  paint(x, blobPts(X(ax), Y(ay), 22 * K, 22 * K, .03, 20), trim, { d: .2, ink: 2 });
-  paint(x, blobPts(X(ax), Y(ay), 16 * K, 16 * K, .03, 20), H('#141a2e'), { d: .2, ink: 1.4, lt: [-10, 0] });
-  inkSeg(x, X(ax - 16), Y(ay), X(ax + 16), Y(ay), 2, '#e6dcc4', .8); inkSeg(x, X(ax), Y(ay - 16), X(ax), Y(ay + 16), 2, '#e6dcc4', .8);
-  // lower storey
-  paint(x, polyPts([[X(0), Y(0)], [X(0), Y(DECK - 12)], [X(HW), Y(DECK - 12)], [X(HW), Y(0)]], 1.4), sid,
-    { d: .03, dir: 0, dj: .12, len: [12, 36], lt: [8, 5], tex: (x, b) => { for (let yy = b[1] + 10; yy < b[3]; yy += 13 * K) { inkSeg(x, b[0], yy, b[2], yy + R(-1, 1), 1, 'rgba(20,15,30,.35)'); inkSeg(x, b[0], yy + 2, b[2], yy + 2, 1, 'rgba(255,240,210,.12)'); } } });
-  // grime near the ground and greasy hand marks by the door
-  vgrad(x, X(0), Y(60), HW * K, 60 * K, [[0, 'rgba(30,20,30,0)'], [1, 'rgba(30,20,30,.35)']]);
-  for (let k = 0; k < 4; k++) stain(x, X(DOOR_OFF + R(-50, 50)), Y(R(70, 120)), R(3, 6) * K, 'rgba(60,70,40,', .35);
-  // deck fascia + railing (the rooftop walkway)
-  paint(x, polyPts([[X(-8), Y(DECK - 16)], [X(-8), Y(DECK)], [X(HW + 8), Y(DECK)], [X(HW + 8), Y(DECK - 16)]], 1), trim, { d: .12, dir: 0, ink: 2.2, lt: [8, 0] });
-  inkSeg(x, X(-6), Y(DECK + 36), X(HW + 6), Y(DECK + 36), 4, '#e6dcc4', .9);
-  inkSeg(x, X(-6), Y(DECK + 36) - 2, X(HW + 6), Y(DECK + 36) - 2, 1.6, '#17121d', .8);
-  for (let b = 0; b <= HW; b += 19) { inkSeg(x, X(b), Y(DECK), X(b + R(-1, 1)), Y(DECK + 36), 3, '#d8ccb0', .85); inkSeg(x, X(b) + 2, Y(DECK), X(b) + 2, Y(DECK + 36), 1, '#17121d', .6); }
-  // porch posts
-  for (const pxp of [6, HW - 6]) paint(x, polyPts([[X(pxp - 6), Y(0)], [X(pxp - 6), Y(DECK - 16)], [X(pxp + 6), Y(DECK - 16)], [X(pxp + 6), Y(0)]], .6), trim, { d: .2, dir: -1.57, ink: 1.8 });
-  // door
-  const dx = DOOR_OFF, dw = 66, dh = 126;
-  paint(x, polyPts([[X(dx - dw / 2 - 9), Y(0)], [X(dx - dw / 2 - 9), Y(dh + 12)], [X(dx + dw / 2 + 9), Y(dh + 12)], [X(dx + dw / 2 + 9), Y(0)]], .8), trim, { d: .15, ink: 2.4 });
-  paint(x, polyPts([[X(dx - dw / 2), Y(4)], [X(dx - dw / 2), Y(dh)], [X(dx + dw / 2), Y(dh)], [X(dx + dw / 2), Y(4)]], .8), door, { d: .08, dir: -1.57, dj: .1, len: [16, 40], lt: [12, -6], ink: 2.2 });
-  for (const [px0, py0, pw, ph] of [[dx - 24, 72, 20, 40], [dx + 4, 72, 20, 40], [dx - 24, 16, 20, 44], [dx + 4, 16, 20, 44]]) inkLine(x, rect(X(px0), Y(py0 + ph), pw * K, ph * K, .6), 1.4, .55);
-  dab(x, X(dx + 22), Y(62), 3.5 * K, '#e8c86a'); dab(x, X(dx + 22) - 1, Y(62) - 1, 1.4 * K, '#fff6d0');
-  hand(x, String(st.num), X(dx), Y(dh + 24), 16 * K, '#e6dcc4');
-  // steps
-  paint(x, rect(X(dx - 46), Y(12), 92 * K, 12 * K, .6), H('#8d8794'), { d: .15, dir: 0, ink: 1.8 });
-  // window recess (the glass is dark; glow, curtains and frame are separate sprites)
-  const wx = WIN_OFF, ww = 104, wh = 106, wy = 92;
-  paint(x, polyPts([[X(wx - ww / 2 - 10), Y(wy - 14)], [X(wx - ww / 2 - 10), Y(wy + wh + 12)], [X(wx + ww / 2 + 10), Y(wy + wh + 12)], [X(wx + ww / 2 + 10), Y(wy - 14)]], .8), trim, { d: .15, ink: 2.4 });
-  paint(x, rect(X(wx - ww / 2), Y(wy + wh), ww * K, wh * K, .4), H('#0d1222'), { d: .1, ink: 2, lt: [-6, 0], shade: 0 });
-  // bushes, a downspout, one bit of personality
-  for (let k = 0; k < 2; k++) { const bx = k ? HW - R(30, 60) : R(30, 60); for (let i = 0; i < 70; i++) dab(x, X(bx + R(-30, 30)), Y(R(2, 34)), R(5, 10) * K, css(H('#2c4a3a'), R(-6, 10), 1, R(-10, 10)), R(.6, 1)); }
-  paint(x, rect(X(st.ladderLeft ? HW - 16 : 10), Y(DECK - 16), 6 * K, (DECK - 16) * K, .3), H('#6a6870'), { d: .3, ink: 1.2 });
-  const deco = st.deco;
-  if (deco === 0) { // mailbox
-    paint(x, rect(X(DOOR_OFF + 70), Y(60), 5 * K, 60 * K, .4), H('#3a3238'), { d: .3, ink: 1 });
-    paint(x, blobPts(X(DOOR_OFF + 72), Y(66), 20 * K, 12 * K, .05, 14), H('#4a5a8a'), { d: .3, ink: 1.8 });
-  } else if (deco === 1) { // gnome
-    paint(x, polyPts([[X(DOOR_OFF - 82), Y(36)], [X(DOOR_OFF - 72), Y(64)], [X(DOOR_OFF - 62), Y(36)]], .6), H('#b8323c'), { d: .4, ink: 1.6 });
-    paint(x, blobPts(X(DOOR_OFF - 72), Y(28), 10 * K, 10 * K, .1, 10), H('#e8d6c0'), { d: .4, ink: 1.4 });
-    paint(x, rect(X(DOOR_OFF - 80), Y(18), 16 * K, 14 * K, .6), H('#3e6aa8'), { d: .4, ink: 1.4 });
-  } else if (deco === 2) { // flamingo, faded
-    line(x, [[X(DOOR_OFF - 70), Y(0)], [X(DOOR_OFF - 70), Y(40)]], 2, '#17121d');
-    paint(x, blobPts(X(DOOR_OFF - 70), Y(50), 14 * K, 9 * K, .1, 12), H('#d98aa0'), { d: .4, ink: 1.4 });
-    line(x, [[X(DOOR_OFF - 60), Y(54)], [X(DOOR_OFF - 56), Y(70)], [X(DOOR_OFF - 52), Y(66)]], 3, '#d98aa0', 1);
-  } else if (deco === 3) { // sign
-    paint(x, rect(X(DOOR_OFF + 60), Y(76), 58 * K, 30 * K, .8), H('#e6dcc4'), { d: .3, ink: 1.6 });
-    hand(x, st.sign, X(DOOR_OFF + 89), Y(61), 9 * K, '#8e2d33', R(-.05, .05));
-    line(x, [[X(DOOR_OFF + 89), Y(46)], [X(DOOR_OFF + 89), Y(0)]], 2, '#3a3238');
-  }
-  // laundry line on the deck
-  if (st.laundry) {
-    const lx0 = HW * .15, lx1 = HW * .85, ly = DECK + 100;
-    x.strokeStyle = 'rgba(20,15,25,.8)'; x.lineWidth = 1.2; x.beginPath(); x.moveTo(X(lx0), Y(ly)); x.quadraticCurveTo(X((lx0 + lx1) / 2), Y(ly - 22), X(lx1), Y(ly)); x.stroke();
-    for (let k = 0; k < 4; k++) { const t = .2 + k * .18, lxx = lerp(lx0, lx1, t), lyy = ly - Math.sin(t * Math.PI) * 18; paint(x, polyPts([[X(lxx - 12), Y(lyy)], [X(lxx - 14), Y(lyy - 34)], [X(lxx + 14), Y(lyy - 36)], [X(lxx + 12), Y(lyy)]], 1.2), H(pick(['#c9a3a3', '#a3b8c9', '#e8e0c8', '#b6c9a3'])), { d: .3, ink: 1.4 }); }
-  }
-  speckle(x, 0, 0, c.width, c.height, 1400, '#1a1020', .18, 1.4);
-  return c;
-}
-/* chimney base on the deck: the rooftop hiding nook */
-function chimneyCanvas(seed) {
-  srand(seed); const K = 1.3, { c, x } = mk(58 * K, 118 * K);
-  const brick = H('#8a4a40');
-  paint(x, rect(4, 6, 50 * K, 112 * K - 6, .8), brick, { d: .05, dir: 0, lt: [10, 4], ink: 2.2,
-    tex: (x, b) => { for (let yy = b[1]; yy < b[3]; yy += 9 * K) { inkSeg(x, b[0], yy, b[2], yy, 1, 'rgba(230,210,190,.35)'); for (let xx = b[0] + ((yy / (9 * K)) % 2 ? 0 : 10 * K); xx < b[2]; xx += 20 * K) inkSeg(x, xx, yy, xx, yy + 9 * K, 1, 'rgba(230,210,190,.3)'); } } });
-  paint(x, rect(0, 0, 58 * K, 12, .6), H('#4a4248'), { d: .3, ink: 2 });
-  vgrad(x, 0, 0, c.width, 40, [[0, 'rgba(0,0,0,.45)'], [1, 'rgba(0,0,0,0)']], 'source-atop');
-  return c;
-}
 function windowFrameCanvas() {
   srand(51); const K = 1.3, ww = 104, wh = 106, { c, x } = mk((ww + 24) * K, (wh + 30) * K);
   const ox = 12 * K, oy = 10 * K, trim = '#e6dcc4';
@@ -672,44 +611,248 @@ function cemeteryCanvas() {
   return c;
 }
 
+
+/* =====================================================================
+   ART PASS 2: houses with real light, foliage made of leaves,
+   foreground silhouettes that read as things.
+   ===================================================================== */
+function leaf(x, cx, cy, len, ang, col, a = 1) {
+  const w = len * .42, c = Math.cos(ang), s = Math.sin(ang);
+  x.globalAlpha = a; x.fillStyle = col; x.beginPath();
+  x.moveTo(cx, cy);
+  x.quadraticCurveTo(cx + c * len * .5 - s * w, cy + s * len * .5 + c * w, cx + c * len, cy + s * len);
+  x.quadraticCurveTo(cx + c * len * .5 + s * w, cy + s * len * .5 - c * w, cx, cy);
+  x.fill(); x.globalAlpha = 1;
+}
+/* a clump of foliage: dark core, lighter leaves toward the moon, a few moonlit edges */
+function foliage(x, cx, cy, rx, ry, base, n = 260, sz = 9) {
+  for (let i = 0; i < n; i++) {
+    const t = i / n, a = R(0, TAU), r = Math.sqrt(rnd()) * (1 - t * .25);
+    const px = cx + Math.cos(a) * rx * r, py = cy + Math.sin(a) * ry * r;
+    const lit = ((px - cx) / rx - (py - cy) / ry) * .5;            // upper right is lit
+    const dl = -14 + t * 18 + lit * 14;
+    leaf(x, px, py, sz * R(.7, 1.3), R(0, TAU), css(base, dl + R(-4, 4), 1, R(-8, 8) + (lit > 0 ? -6 : 8), R(-8, 8)), R(.75, 1));
+  }
+  for (let i = 0; i < n * .12; i++) {
+    const a = R(-2.4, -.2), px = cx + Math.cos(a) * rx * R(.75, 1), py = cy + Math.sin(a) * ry * R(.75, 1);
+    leaf(x, px, py, sz * R(.6, 1), R(0, TAU), 'rgba(170,200,240,.55)');
+  }
+}
+function contactShadow(x, cx, cy, rx, ry, a = .45) { x.save(); x.translate(cx, cy); x.scale(1, ry / rx); radial(x, 0, 0, rx, [[0, `rgba(10,8,22,${a})`], [1, 'rgba(10,8,22,0)']]); x.restore(); }
+function bandShadow(x, x0, y0, w, h, a = .5, up = false) { vgrad(x, x0, y0, w, h, up ? [[0, 'rgba(14,10,30,0)'], [1, `rgba(14,10,30,${a})`]] : [[0, `rgba(14,10,30,${a})`], [1, 'rgba(14,10,30,0)']]); }
+
+function houseCanvas(i, st) {
+  srand(1000 + i * 77);
+  const K = 1.5, WW = HW + 40, HH = 580, { c, x } = mk(WW * K, HH * K);
+  const X = u => (u + 20) * K, Y = v => (HH - v) * K;
+  const sid = H(st.siding), roof = H(st.roof), trim = H('#e8dfc8'), door = H(st.door);
+  const lean = R(-.018, .018);
+  x.save(); x.transform(1, 0, -lean, 1, lean * HH * K, 0);
+  const clap = (x, b, gap = 12) => {
+    for (let yy = b[1] + 4; yy < b[3]; yy += gap * K) {
+      const sag = R(-1.2, 1.2);
+      line(x, [[b[0], yy + 3], [(b[0] + b[2]) / 2, yy + 3 + sag], [b[2], yy + 3]], 3.2, 'rgba(20,12,34,.32)', 1);   // shadow under each board
+      line(x, [[b[0], yy + 5], [(b[0] + b[2]) / 2, yy + 5 + sag], [b[2], yy + 5]], 1.4, 'rgba(255,246,220,.16)', 1); // lit lip
+    }
+    for (let k = 0; k < 10; k++) stain(x, R(b[0], b[2]), R(b[1], b[3]), R(4, 12), 'rgba(40,30,50,', R(.05, .12));
+  };
+  // ---- upper storey ----
+  const up = DECK + R(135, 160), roofTop = up + R(80, 112), set = 14;
+  paint(x, polyPts([[X(set), Y(DECK)], [X(set), Y(up)], [X(HW - set), Y(up)], [X(HW - set), Y(DECK)]], .8), sid,
+    { d: .035, dir: 0, dj: .08, len: [18, 50], w: [3, 7], lt: [8, 8], tex: x => 0, ink: 2.2, inkA: .75, shade: .28 });
+  x.save(); P(x, polyPts([[X(set), Y(DECK)], [X(set), Y(up)], [X(HW - set), Y(up)], [X(HW - set), Y(DECK)]], 0)); x.clip(); clap(x, [X(set), Y(up), X(HW - set), Y(DECK)]); x.restore();
+  bandShadow(x, X(set), Y(up), (HW - set * 2) * K, 46 * K, .62);   // eave shadow
+  // attic window: round, dark, a glint of moon
+  const ax = HW * (st.ladderLeft ? .64 : .36), ay = up - 64;
+  contactShadow(x, X(ax - 4), Y(ay - 6), 34 * K, 30 * K, .35);
+  paint(x, blobPts(X(ax), Y(ay), 24 * K, 24 * K, .02, 24), trim, { d: .2, ink: 2.4, lt: [12, -8] });
+  paint(x, blobPts(X(ax), Y(ay), 17 * K, 17 * K, .02, 24), H('#151b33'), { d: .25, ink: 1.6, lt: [-12, 0], rim: 0 });
+  x.save(); x.globalCompositeOperation = 'screen'; radial(x, X(ax + 6), Y(ay + 6), 10 * K, [[0, 'rgba(170,190,240,.5)'], [1, 'rgba(170,190,240,0)']]); x.restore();
+  for (const [a0, b0, a1, b1] of [[-17, 0, 17, 0], [0, -17, 0, 17]]) inkSeg(x, X(ax + a0), Y(ay + b0), X(ax + a1), Y(ay + b1), 2.6 * K, '#e8dfc8', .9);
+  // ---- roof ----
+  const eave = 16;
+  let roofPts;
+  if (st.roofKind === 1) roofPts = [[X(-eave), Y(up - 6)], [X(26), Y(roofTop - 34)], [X(HW / 2), Y(roofTop)], [X(HW - 26), Y(roofTop - 34)], [X(HW + eave), Y(up - 6)]];
+  else if (st.roofKind === 2) roofPts = [[X(-eave), Y(up - 6)], [X(-6), Y(up + 40)], [X(HW + 6), Y(up + 40)], [X(HW + eave), Y(up - 6)]];
+  else roofPts = [[X(-eave), Y(up - 6)], [X(HW / 2), Y(roofTop + R(-4, 4))], [X(HW + eave), Y(up - 6)]];
+  const rsh = { pts: roofPts, s: false };
+  paint(x, rsh, roof, { d: .02, dir: 0, lt: [14, -10], ink: 0, shade: .3 });
+  x.save(); P(x, rsh); x.clip();
+  const rb = bb(rsh);
+  for (let yy = rb[3], row = 0; yy > rb[1] - 10; yy -= 11 * K, row++) {
+    for (let xx = rb[0] - (row % 2) * 9 * K; xx < rb[2]; xx += 18 * K) {
+      const sw = 17 * K, shh = 12 * K, lit = (xx - rb[0]) / (rb[2] - rb[0]) - (yy - rb[1]) / (rb[3] - rb[1]) * .3;
+      x.fillStyle = css(roof, lit * 12 + R(-7, 7), 1, R(-8, 8), R(-6, 6));
+      x.beginPath(); x.moveTo(xx, yy - shh); x.lineTo(xx + sw, yy - shh); x.lineTo(xx + sw, yy - 2); x.quadraticCurveTo(xx + sw / 2, yy + 2, xx, yy - 2); x.closePath(); x.fill();
+      line(x, [[xx + 1, yy - 1], [xx + sw / 2, yy + 1], [xx + sw - 1, yy - 1]], 1.6, 'rgba(10,6,20,.5)', 1);
+      if (rnd() < .06) dab(x, xx + R(0, sw), yy - R(0, shh), R(2, 5), 'rgba(90,120,80,.55)');
+    }
+  }
+  vgrad(x, rb[0], rb[1], rb[2] - rb[0], rb[3] - rb[1], [[0, 'rgba(150,175,230,.18)'], [1, 'rgba(10,6,24,.3)']]);
+  x.restore();
+  inkLine(x, rsh, 3, .9);
+  paint(x, polyPts([[X(-eave - 2), Y(up - 6)], [X(HW + eave + 2), Y(up - 6)], [X(HW + eave + 2), Y(up - 16)], [X(-eave - 2), Y(up - 16)]], .6), trim, { d: .2, dir: 0, ink: 2, lt: [10, 0] });
+  // ---- lower storey ----
+  const lower = polyPts([[X(0), Y(16)], [X(0), Y(DECK - 14)], [X(HW), Y(DECK - 14)], [X(HW), Y(16)]], .6);
+  paint(x, lower, sid, { d: .035, dir: 0, dj: .08, len: [18, 50], w: [3, 7], lt: [6, 8], ink: 2.4, inkA: .8, shade: .3 });
+  x.save(); P(x, lower); x.clip(); clap(x, [X(0), Y(DECK - 14), X(HW), Y(16)]); x.restore();
+  bandShadow(x, X(0), Y(DECK - 14), HW * K, 70 * K, .66);          // under the deck
+  // foundation stones
+  paint(x, rect(X(-2), Y(18), (HW + 4) * K, 18 * K, .6), H('#6e6870'), { d: .15, dir: 0, ink: 2, lt: [8, 0], tex: (x, b) => { for (let k = b[0]; k < b[2]; k += R(22, 36) * K) inkSeg(x, k, b[1], k + R(-2, 2), b[3], 1.2, 'rgba(20,15,30,.6)'); } });
+  // grime and fingerprints by the door
+  for (let k = 0; k < 6; k++) stain(x, X(DOOR_OFF + R(-56, 56)), Y(R(70, 130)), R(3, 6) * K, 'rgba(70,80,40,', .35);
+  // ---- deck (the rooftop walkway) ----
+  paint(x, polyPts([[X(-10), Y(DECK - 18)], [X(-10), Y(DECK + 2)], [X(HW + 10), Y(DECK + 2)], [X(HW + 10), Y(DECK - 18)]], .6), trim, { d: .14, dir: 0, ink: 2.6, lt: [12, 0] });
+  paint(x, polyPts([[X(-8), Y(DECK + 2)], [X(-4), Y(DECK + 9)], [X(HW + 4), Y(DECK + 9)], [X(HW + 8), Y(DECK + 2)]], .4), H('#7a6a5a'), { d: .3, dir: 0, ink: 1.6 });
+  for (let bx = 2; bx <= HW; bx += 17) {
+    const pts = [[X(bx - 2.6), Y(DECK + 8)], [X(bx - 3.6), Y(DECK + 22)], [X(bx - 2.2), Y(DECK + 36)], [X(bx + 2.2), Y(DECK + 36)], [X(bx + 3.6), Y(DECK + 22)], [X(bx + 2.6), Y(DECK + 8)]];
+    paint(x, { pts, s: true }, trim, { d: .8, ink: 1.4, inkA: .7, lt: [0, -14], rim: 0, shade: .25 });
+    line(x, [[X(bx + 4), Y(DECK + 6)], [X(bx + 14), Y(DECK - 10)]], 3, 'rgba(14,10,30,.18)', 1); // baluster shadow
+  }
+  paint(x, polyPts([[X(-8), Y(DECK + 35)], [X(-8), Y(DECK + 42)], [X(HW + 8), Y(DECK + 42)], [X(HW + 8), Y(DECK + 35)]], .5), trim, { d: .3, dir: 0, ink: 2.2, lt: [12, 0] });
+  // porch posts, turned
+  for (const pxp of [7, HW - 7]) paint(x, polyPts([[X(pxp - 6), Y(14)], [X(pxp - 7), Y(DECK - 18)], [X(pxp + 7), Y(DECK - 18)], [X(pxp + 6), Y(14)]], .4), trim, { d: .2, dir: -1.57, dj: .05, ink: 2, lt: [0, -16] });
+  // ---- door ----
+  const dx = DOOR_OFF, dw = 66, dh = 128;
+  contactShadow(x, X(dx - 8), Y(dh / 2), 70 * K, 90 * K, .3);
+  paint(x, polyPts([[X(dx - dw / 2 - 11), Y(14)], [X(dx - dw / 2 - 11), Y(dh + 16)], [X(dx - dw / 2 - 16), Y(dh + 22)], [X(dx + dw / 2 + 16), Y(dh + 22)], [X(dx + dw / 2 + 11), Y(dh + 16)], [X(dx + dw / 2 + 11), Y(14)]], .5), trim, { d: .16, ink: 2.6, lt: [10, -10] });
+  paint(x, rect(X(dx - dw / 2), Y(dh), dw * K, (dh - 16) * K, .4), door, { d: .09, dir: -1.57, dj: .06, len: [20, 50], w: [3, 6], lt: [10, -12], ink: 2.4 });
+  bandShadow(x, X(dx - dw / 2), Y(dh), dw * K, 14 * K, .55);
+  for (const [px0, py0, pw, ph] of [[dx - 25, 74, 20, 40], [dx + 5, 74, 20, 40], [dx - 25, 22, 20, 42], [dx + 5, 22, 20, 42]]) {
+    const pr = rect(X(px0), Y(py0 + ph), pw * K, ph * K, .3);
+    x.save(); P(x, pr); x.clip(); vgrad(x, X(px0), Y(py0 + ph), pw * K, ph * K, [[0, 'rgba(10,6,20,.35)'], [.3, 'rgba(0,0,0,0)'], [1, 'rgba(255,240,220,.12)']]); x.restore();
+    inkLine(x, pr, 1.4, .6);
+  }
+  // transom with a faint warm glow, brass knob, a porch lamp (off)
+  paint(x, blobPts(X(dx), Y(dh + 9), 22 * K, 6 * K, .02, 16), H('#3a3040'), { d: .4, ink: 1.6, rim: 0 });
+  paint(x, blobPts(X(dx + 23), Y(64), 4 * K, 4 * K, .05, 10), H('#d8b050'), { d: 1, ink: 1.2, lt: [14, -14] }); dab(x, X(dx + 24), Y(65.5), 1.3 * K, '#fff6d0');
+  paint(x, polyPts([[X(dx + 46), Y(dh - 8)], [X(dx + 54), Y(dh + 6)], [X(dx + 62), Y(dh - 8)], [X(dx + 58), Y(dh - 24)], [X(dx + 50), Y(dh - 24)]], .3), H('#3a3238'), { d: .6, ink: 1.6 });
+  hand(x, String(st.num), X(dx), Y(dh + 34), 15 * K, '#e8dfc8');
+  // steps and mat
+  paint(x, rect(X(dx - 50), Y(16), 100 * K, 10 * K, .4), H('#8d8794'), { d: .2, dir: 0, ink: 2, lt: [12, 0] });
+  paint(x, rect(X(dx - 54), Y(6), 108 * K, 8 * K, .4), H('#7d7784'), { d: .2, dir: 0, ink: 2, lt: [12, 0] });
+  paint(x, rect(X(dx - 22), Y(20), 44 * K, 5 * K, .4), H('#8a6a3a'), { d: .5, dir: 0, ink: 1.2, rim: 0 });
+  // ---- window recess: dark glass; glow, curtains and frame are separate sprites ----
+  const wx = WIN_OFF, ww = 104, wh = 106, wy = 92;
+  contactShadow(x, X(wx - 6), Y(wy + wh / 2 - 8), 90 * K, 80 * K, .3);
+  paint(x, polyPts([[X(wx - ww / 2 - 12), Y(wy - 16)], [X(wx - ww / 2 - 12), Y(wy + wh + 12)], [X(wx - ww / 2 - 17), Y(wy + wh + 18)], [X(wx + ww / 2 + 17), Y(wy + wh + 18)], [X(wx + ww / 2 + 12), Y(wy + wh + 12)], [X(wx + ww / 2 + 12), Y(wy - 16)]], .5), trim, { d: .16, ink: 2.6, lt: [10, -10] });
+  paint(x, rect(X(wx - ww / 2), Y(wy + wh), ww * K, wh * K, .3), H('#0d1222'), { d: .1, ink: 2, lt: [-6, 0], shade: 0, rim: 0 });
+  // flower box under the window
+  if (st.deco !== 3) {
+    paint(x, polyPts([[X(wx - 60), Y(wy - 18)], [X(wx - 56), Y(wy - 40)], [X(wx + 56), Y(wy - 40)], [X(wx + 60), Y(wy - 18)]], .5), H('#6b4a32'), { d: .3, dir: 0, ink: 2.2, lt: [10, -6] });
+    srand(1100 + i);
+    for (let k = 0; k < 9; k++) { const fx = X(wx - 50 + k * 12.5); line(x, [[fx, Y(wy - 20)], [fx + R(-4, 4), Y(wy - 6)]], 2, '#2c4a3a', 1); }
+    foliage(x, X(wx), Y(wy - 12), 58 * K, 10 * K, H('#355a40'), 110, 6 * K);
+    for (let k = 0; k < 10; k++) dab(x, X(wx - 50 + R(0, 100)), Y(wy - R(2, 14)), R(2.4, 4) * K, pick(['#d86a7a', '#e8c86a', '#b89ae0', '#f0e0d0']), .9);
+  }
+  // ---- garden: bushes made of leaves, a ground shadow ----
+  bandShadow(x, X(-20), Y(40), (HW + 40) * K, 40 * K, .45, true);
+  for (let k = 0; k < 2; k++) {
+    const bx = k ? HW - R(30, 50) : R(28, 46);
+    contactShadow(x, X(bx), Y(4), 50 * K, 10 * K, .5);
+    foliage(x, X(bx), Y(22), 40 * K, 26 * K, H(pick(['#2c4a3a', '#334a2c', '#2a4448'])), 320, 8 * K);
+  }
+  // downspout
+  paint(x, rect(X(st.ladderLeft ? HW - 16 : 10), Y(DECK - 14), 6 * K, (DECK - 30) * K, .2), H('#6a6870'), { d: .3, ink: 1.4, rim: 0 });
+  // one bit of personality
+  const deco = st.deco;
+  if (deco === 0) {
+    paint(x, rect(X(DOOR_OFF + 78), Y(62), 5 * K, 62 * K, .3), H('#3a3238'), { d: .3, ink: 1.2 });
+    paint(x, { pts: [[X(DOOR_OFF + 60), Y(64)], [X(DOOR_OFF + 60), Y(76)], [X(DOOR_OFF + 70), Y(84)], [X(DOOR_OFF + 92), Y(84)], [X(DOOR_OFF + 100), Y(76)], [X(DOOR_OFF + 100), Y(64)]], s: false }, H('#4a5a8a'), { d: .4, ink: 2, lt: [12, -8] });
+    paint(x, rect(X(DOOR_OFF + 98), Y(92), 3 * K, 18 * K, .2), H('#c2333f'), { d: .6, ink: 1 });
+  } else if (deco === 1) {
+    contactShadow(x, X(DOOR_OFF - 72), Y(4), 18 * K, 4 * K, .5);
+    paint(x, { pts: [[X(DOOR_OFF - 84), Y(38)], [X(DOOR_OFF - 70), Y(72)], [X(DOOR_OFF - 60), Y(38)]], s: true }, H('#b8323c'), { d: .5, ink: 1.8, lt: [12, -8] });
+    paint(x, blobPts(X(DOOR_OFF - 72), Y(30), 11 * K, 10 * K, .08, 12), H('#e8d6c0'), { d: .5, ink: 1.6 });
+    paint(x, blobPts(X(DOOR_OFF - 72), Y(22), 9 * K, 10 * K, .1, 12), H('#e8e8f0'), { d: .5, ink: 1.4 });
+    paint(x, rect(X(DOOR_OFF - 82), Y(16), 20 * K, 14 * K, .4), H('#3e6aa8'), { d: .5, ink: 1.6 });
+  } else if (deco === 2) {
+    line(x, [[X(DOOR_OFF - 70), Y(0)], [X(DOOR_OFF - 70), Y(40)]], 2.4, '#17121d');
+    paint(x, blobPts(X(DOOR_OFF - 70), Y(50), 15 * K, 9 * K, .08, 14, -.2), H('#d98aa0'), { d: .5, ink: 1.6, lt: [12, -8] });
+    line(x, [[X(DOOR_OFF - 58), Y(54)], [X(DOOR_OFF - 54), Y(74)], [X(DOOR_OFF - 48), Y(70)]], 4, '#d98aa0', 1);
+  } else if (deco === 3) {
+    line(x, [[X(DOOR_OFF + 89), Y(48)], [X(DOOR_OFF + 89), Y(0)]], 2.6, '#3a3238');
+    paint(x, rect(X(DOOR_OFF + 58), Y(80), 62 * K, 32 * K, .6), H('#e8dfc8'), { d: .3, ink: 2, lt: [10, -8] });
+    hand(x, st.sign, X(DOOR_OFF + 89), Y(64), 8.5 * K, '#8e2d33', R(-.04, .04));
+  }
+  // laundry line on the deck
+  if (st.laundry) {
+    const lx0 = HW * .12, lx1 = HW * .88, ly = DECK + 108;
+    x.strokeStyle = 'rgba(20,15,25,.8)'; x.lineWidth = 1.4; x.beginPath(); x.moveTo(X(lx0), Y(ly)); x.quadraticCurveTo(X((lx0 + lx1) / 2), Y(ly - 24), X(lx1), Y(ly)); x.stroke();
+    for (let k = 0; k < 4; k++) {
+      const t = .18 + k * .19, lxx = lerp(lx0, lx1, t), lyy = ly - Math.sin(t * Math.PI) * 20, sw = R(-.12, .12);
+      paint(x, { pts: [[X(lxx - 13), Y(lyy)], [X(lxx - 15 + sw * 20), Y(lyy - 36)], [X(lxx - 4), Y(lyy - 32)], [X(lxx + 6), Y(lyy - 38)], [X(lxx + 15 + sw * 20), Y(lyy - 34)], [X(lxx + 13), Y(lyy)]], s: true }, H(pick(['#c9a3a3', '#a3b8c9', '#e8e0c8', '#b6c9a3', '#d8c070'])), { d: .4, dir: 1.57, ink: 1.6, lt: [8, -10] });
+      line(x, [[X(lxx - 6), Y(lyy + 2)], [X(lxx - 6), Y(lyy - 4)]], 2, '#8a6a4a', 1);
+    }
+  }
+  x.restore();
+  // paper tooth over everything
+  speckle(x, 0, 0, c.width, c.height, 2000, '#1a1020', .14, 1.4);
+  return c;
+}
+/* a proper chimney stack: rises from the deck, through the roof, with a cap */
+function chimneyCanvas(seed) {
+  srand(seed); const K = 1.5, W = 62, Hh = 300, { c, x } = mk(W * K, Hh * K);
+  const brick = H(seed % 2 ? '#8a4a40' : '#7a5248');
+  const body = polyPts([[6 * K, 22 * K], [6 * K, Hh * K], [(W - 6) * K, Hh * K], [(W - 6) * K, 22 * K]], .6);
+  paint(x, body, brick, { d: .05, dir: 0, lt: [6, -14], ink: 2.4,
+    tex: (x, b) => { for (let yy = b[1], r = 0; yy < b[3]; yy += 9 * K, r++) { inkSeg(x, b[0], yy, b[2], yy, 1.2, 'rgba(220,200,180,.38)'); for (let xx = b[0] + (r % 2 ? 0 : 10 * K); xx < b[2]; xx += 20 * K) { x.fillStyle = css(brick, R(-10, 8), .35, R(-6, 6)); x.fillRect(xx + 1, yy + 1, 19 * K - 2, 9 * K - 2); inkSeg(x, xx, yy, xx, yy + 9 * K, 1, 'rgba(220,200,180,.3)'); } } } });
+  paint(x, polyPts([[0, 10 * K], [0, 24 * K], [W * K, 24 * K], [W * K, 10 * K]], .5), H('#4a4248'), { d: .3, ink: 2.2, lt: [10, -10] });
+  paint(x, polyPts([[12 * K, 0], [12 * K, 12 * K], [(W - 12) * K, 12 * K], [(W - 12) * K, 0]], .5), H('#3a3238'), { d: .3, ink: 2 });
+  // soot at the top, darker at the bottom where it meets the deck
+  vgrad(x, 0, 24 * K, c.width, 60 * K, [[0, 'rgba(10,8,14,.5)'], [1, 'rgba(10,8,14,0)']], 'source-atop');
+  vgrad(x, 0, (Hh - 60) * K, c.width, 60 * K, [[0, 'rgba(10,8,24,0)'], [1, 'rgba(10,8,24,.5)']], 'source-atop');
+  return c;
+}
+
 /* foreground: near-black silhouettes with a thread of moonlight on top */
 function fgCanvas(kind, seed) {
   srand(seed);
-  const black = H('#0b0d16');
-  const rim = (x, sh) => { x.save(); x.translate(0, 1.5); x.strokeStyle = 'rgba(140,165,220,.28)'; x.lineWidth = 1.6; P(x, sh); x.stroke(); x.restore(); };
+  const black = H('#0a0c15');
+  const rim = (x, sh) => { x.save(); x.translate(0, 1.5); x.strokeStyle = 'rgba(140,165,220,.3)'; x.lineWidth = 1.8; P(x, sh); x.stroke(); x.restore(); };
+  const leafy = (x, cx, cy, rx, ry, n, sz) => { for (let i = 0; i < n; i++) { const a = R(0, TAU), r = Math.sqrt(rnd()); const px = cx + Math.cos(a) * rx * r, py = cy + Math.sin(a) * ry * r; leaf(x, px, py, sz * R(.7, 1.3), R(0, TAU), '#0a0c15'); }
+    for (let i = 0; i < n * .1; i++) { const a = R(-2.6, -.5); leaf(x, cx + Math.cos(a) * rx * R(.8, 1), cy + Math.sin(a) * ry * R(.8, 1), sz * .8, R(0, TAU), 'rgba(120,145,200,.35)'); } };
   if (kind === 'hedge') {
-    const W = R(260, 420), Hh = R(70, 110), { c, x } = mk(W, Hh);
-    const pts = []; for (let i = 0; i <= 14; i++) pts.push([i / 14 * W, Hh * R(.1, .35)]); pts.push([W, Hh], [0, Hh]);
-    const sh = { pts, s: true }; paint(x, sh, black, { d: .08, ink: 0, j: .4, shade: 0, lt: [6, 0] }); rim(x, sh);
-    for (let i = 0; i < 160; i++) dab(x, R(0, W), R(0, Hh * .4), R(3, 8), '#0b0d16', 1);
+    const W = R(300, 460), Hh = R(90, 130), { c, x } = mk(W, Hh);
+    for (let k = 0; k < 6; k++) leafy(x, R(30, W - 30), Hh * R(.45, .7), R(50, 90), Hh * .45, 260, 13);
+    x.fillStyle = '#0a0c15'; x.fillRect(0, Hh * .72, W, Hh);
     return c;
   }
-  if (kind === 'hydrant') { const { c, x } = mk(60, 110); const sh = polyPts([[14, 110], [12, 40], [6, 40], [6, 28], [16, 26], [20, 10], [40, 10], [44, 26], [54, 28], [54, 40], [48, 40], [46, 110]], .6); paint(x, sh, black, { d: .1, ink: 0, shade: 0 }); rim(x, sh); return c; }
   if (kind === 'fence') {
-    const W = R(200, 320), Hh = 120, { c, x } = mk(W, Hh);
-    for (let p = 0; p < W; p += 22) { const sh = polyPts([[p, Hh], [p, 22], [p + 7, 8], [p + 14, 22], [p + 14, Hh]], .5); paint(x, sh, black, { d: .1, ink: 0, shade: 0 }); rim(x, sh); }
-    x.fillStyle = '#0b0d16'; x.fillRect(0, 44, W, 8); x.fillRect(0, 90, W, 8);
+    const W = R(220, 340), Hh = 130, { c, x } = mk(W, Hh);
+    for (let p = 0; p < W; p += 24) { const sh = polyPts([[p, Hh], [p, 26], [p + 8, 10], [p + 16, 26], [p + 16, Hh]], .5); paint(x, sh, black, { d: .1, ink: 0, shade: 0, rim: 0 }); rim(x, sh); }
+    x.fillStyle = '#0a0c15'; x.fillRect(0, 48, W, 9); x.fillRect(0, 96, W, 9);
+    leafy(x, W * .3, Hh * .9, 90, 30, 200, 12);
+    return c;
+  }
+  if (kind === 'trunk') {
+    const { c, x } = mk(260, 420);
+    const sh = { pts: [[90, 420], [100, 300], [96, 200], [110, 120], [80, 40], [70, 0], [140, 0], [150, 60], [130, 140], [150, 260], [170, 420]], s: true };
+    paint(x, sh, black, { d: .05, ink: 0, shade: 0, rim: 0 }); rim(x, sh);
+    leafy(x, 130, 380, 130, 40, 260, 14);
     return c;
   }
   if (kind === 'branch') {
-    const W = R(420, 640), Hh = R(170, 240), { c, x } = mk(W, Hh);
+    const W = R(460, 680), Hh = R(190, 260), { c, x } = mk(W, Hh);
     const fromLeft = rnd() < .5;
-    const pts = []; let px = fromLeft ? 0 : W, py = R(10, 40);
-    for (let i = 0; i < 8; i++) { pts.push([px, py]); px += (fromLeft ? 1 : -1) * W / 8 * R(.8, 1.2); py += R(-6, 22); }
-    line(x, pts, 14, '#0b0d16', 1); line(x, pts.slice(2), 8, '#0b0d16', 1);
-    for (let k = 1; k < pts.length; k++) { const [bx, by] = pts[k]; line(x, [[bx, by], [bx + R(-40, 40), by + R(30, 70)], [bx + R(-50, 50), by + R(60, 110)]], R(2, 4), '#0b0d16', 1);
-      for (let i = 0; i < 26; i++) dab(x, bx + R(-50, 50), by + R(10, Hh - by - 10), R(4, 10), '#0b0d16', R(.8, 1)); }
+    const pts = []; let px = fromLeft ? 0 : W, py = R(8, 30);
+    for (let i = 0; i < 8; i++) { pts.push([px, py]); px += (fromLeft ? 1 : -1) * W / 8 * R(.8, 1.2); py += R(-4, 18); }
+    line(x, pts, 16, '#0a0c15', 1); line(x, pts.slice(3), 9, '#0a0c15', 1);
+    for (let k = 1; k < pts.length; k++) {
+      const [bx, by] = pts[k], tw = [[bx, by], [bx + R(-50, 50), by + R(30, 70)], [bx + R(-70, 70), by + R(70, 130)]];
+      line(x, tw, R(2, 4), '#0a0c15', 1);
+      for (const [tx, ty] of tw.slice(1)) leafy(x, tx, ty, R(26, 44), R(16, 28), 90, 12);
+    }
     return c;
   }
   if (kind === 'gutter') {
-    const W = R(300, 460), { c, x } = mk(W, 90);
-    const sh = polyPts([[0, 0], [W, 0], [W, 40], [W * .7, 52], [W * .3, 48], [0, 60]], 1); paint(x, sh, black, { d: .1, ink: 0, shade: 0 });
-    for (let k = 0; k < W; k += 30) inkSeg(x, k, 40, k + 10, 58, 3, '#0b0d16', 1);
-    x.save(); x.strokeStyle = 'rgba(140,165,220,.25)'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(0, 60); x.lineTo(W * .3, 48); x.lineTo(W * .7, 52); x.lineTo(W, 40); x.stroke(); x.restore();
+    const W = R(320, 480), { c, x } = mk(W, 100);
+    const sh = polyPts([[0, 0], [W, 0], [W, 44], [W * .7, 56], [W * .3, 52], [0, 64]], 1); paint(x, sh, black, { d: .1, ink: 0, shade: 0, rim: 0 });
+    for (let k = 10; k < W; k += 22) { x.fillStyle = '#0a0c15'; x.beginPath(); x.moveTo(k, 50); x.lineTo(k + 18, 48); x.lineTo(k + 9, 66 + R(0, 10)); x.fill(); }
+    x.save(); x.strokeStyle = 'rgba(140,165,220,.28)'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(0, 64); x.lineTo(W * .3, 52); x.lineTo(W * .7, 56); x.lineTo(W, 44); x.stroke(); x.restore();
     return c;
   }
-  if (kind === 'mailbox') { const { c, x } = mk(70, 150); const sh = polyPts([[30, 150], [30, 60], [6, 60], [6, 28], [16, 14], [54, 14], [64, 28], [64, 60], [40, 60], [40, 150]], .6); paint(x, sh, black, { d: .1, ink: 0, shade: 0 }); rim(x, sh); return c; }
-  if (kind === 'wire') { const W = 1400, { c, x } = mk(W, 80); x.strokeStyle = '#0b0d16'; x.lineWidth = 3; for (const o of [0, 16]) { x.beginPath(); x.moveTo(0, 6 + o); x.quadraticCurveTo(W / 2, 70 + o, W, 6 + o); x.stroke(); } return c; }
+  if (kind === 'wire') { const W = 1400, { c, x } = mk(W, 90); x.strokeStyle = '#0a0c15'; x.lineWidth = 3; for (const o of [0, 16]) { x.beginPath(); x.moveTo(0, 6 + o); x.quadraticCurveTo(W / 2, 74 + o, W, 6 + o); x.stroke(); } for (let k = 0; k < 3; k++) { const bx = R(200, 1200); paint(x, blobPts(bx, 40 + 30 * Math.sin(bx / W * Math.PI) - 8, 9, 7, .1, 10), black, { d: 1, ink: 0, shade: 0, rim: 0 }); leaf(x, bx - 8, 30 + 30 * Math.sin(bx / W * Math.PI), 8, 3.6, '#0a0c15'); } return c; }
 }
 
 /* =====================================================================
@@ -721,97 +864,6 @@ function limb(x, pts, w, col, ink = 2) { line(x, pts, w + ink * 2, '#17121d', .9
 function slipper(x, fx, fy, face, bunny) {
   paint(x, blobPts(fx + face * 6, fy - 5, 15, 7, .08, 12), H(bunny ? '#e7b4c4' : '#7a5a44'), { d: .4, ink: 1.8 });
   if (bunny) { for (const e of [-1, 1]) paint(x, blobPts(fx + face * 10 + e * 4, fy - 16, 3, 8, .1, 10, e * .3), H('#f0c8d4'), { d: .5, ink: 1.4 }); dab(x, fx + face * 17, fy - 7, 1.6, '#17121d'); }
-}
-function drawZombie(p) {
-  const { c, x } = mk(240, 300);
-  const f = 1; // drawn facing right; the renderer flips
-  const cr = p.crouch || 0, bob = p.bob || 0, st = p.step || 0, lean = p.lean || 0;
-  const hipY = 258 + cr * 18 - bob, shY = 206 + cr * 34 - bob, hcx = 122 + lean * 12, hcy = 132 + cr * 48 - bob + (p.hurt ? 8 : 0);
-  const robe = H('#c99393');
-  // back arm with the notebook
-  const bk = p.book || 0, climb = p.climb || 0;
-  const bsx = 100, bsy = shY + 8;
-  const bh = climb ? [104 - 6 * (p.cph || 0), shY - 70 + (p.cph || 0) * 20] : [lerp(96, 136, bk), lerp(shY + 46, shY + 12, bk)];
-  limb(x, [[bsx, bsy], [lerp(bsx, bh[0], .5) - 6, lerp(bsy, bh[1], .5) + 4], bh], 12, css(robe, -10));
-  if (!climb) {
-    x.save(); x.translate(bh[0], bh[1]); x.rotate(-.25 - bk * .2);
-    paint(x, rect(-9, -16, 22, 28, .6), H('#6b4a32'), { d: .5, ink: 1.8 });
-    paint(x, rect(-5, -13, 16, 22, .6), H('#efe3c8'), { d: .5, ink: 1 });
-    for (let k = 0; k < 4; k++) inkSeg(x, -3, -9 + k * 5, 8 - (k === 3 ? 6 : 0), -9 + k * 5, .8, '#17121d', .6);
-    x.restore();
-  }
-  dab(x, bh[0], bh[1] + 2, 7, css(SKIN_Z, -6));
-  // legs: striped pajama pants, mismatched slippers
-  const legs = [];
-  for (const side of [-1, 1]) {
-    const ph = side * st, hx0 = 120 + side * 11, fx = hx0 + ph * 18 + (climb ? 0 : 0), fy = 292 - (climb ? (side > 0 ? (p.cph || 0) * 22 : (1 - (p.cph || 0)) * 22) : Math.max(0, -ph) * 6);
-    const kx = lerp(hx0, fx, .5) + 8 + cr * 14, ky = lerp(hipY, fy, .5) - cr * 4;
-    legs.push([side, hx0, fx, fy, kx, ky]);
-  }
-  for (const [side, hx0, fx, fy, kx, ky] of legs) {
-    const col = side < 0 ? '#5c79a8' : '#6d8cbf';
-    limb(x, [[hx0, hipY], [kx, ky], [fx, fy - 8]], 13, col);
-    for (let t = .15; t < 1; t += .22) { const a = t < .5 ? [lerp(hx0, kx, t * 2), lerp(hipY, ky, t * 2)] : [lerp(kx, fx, (t - .5) * 2), lerp(ky, fy - 8, (t - .5) * 2)]; inkSeg(x, a[0] - 6, a[1], a[0] + 6, a[1] + 1, 2.2, '#e8e2d4', .85); }
-    slipper(x, fx, fy, f, side > 0);
-  }
-  // the bathrobe: stained, belted
-  const rs = blobPts(120 + lean * 6, (shY + hipY) / 2 + 6, 36 + cr * 4, (hipY - shY) / 2 + 14, .05, 16);
-  paint(x, rs, robe, { d: .18, dir: 1.5, dj: .2, len: [8, 18], lt: [8, 6], ink: 2.6,
-    tex: (x, b) => { stain(x, R(b[0] + 10, b[2] - 10), R(b[1] + 20, b[3] - 10), R(5, 9), 'rgba(110,70,40,', .5); stain(x, R(b[0] + 10, b[2] - 10), R(b[1] + 10, b[3] - 10), R(3, 6), 'rgba(90,120,60,', .55); } });
-  line(x, [[100, shY + 2], [124, shY + 30], [146, shY + 2]], 7, css(robe, 12), 1); line(x, [[100, shY + 2], [124, shY + 30], [146, shY + 2]], 1.6, '#17121d', .8);
-  line(x, [[88 + lean * 6, shY + 38], [120, shY + 42], [154 + lean * 6, shY + 36]], 6, '#8a4a5a', 1);
-  line(x, [[132, shY + 40], [138, shY + 60], [134, shY + 66]], 4, '#8a4a5a', 1);
-  // front arm with the tasting spoon
-  const sp = p.spoon || 0;
-  const fsx = 144, fsy = shY + 8;
-  const fh = climb ? [140 + 6 * (p.cph || 0), shY - 76 + (1 - (p.cph || 0)) * 20] : p.hurt ? [168, shY - 20] : [lerp(158, 170, sp), lerp(shY + 44, shY - 70, sp)];
-  limb(x, [[fsx, fsy], [lerp(fsx, fh[0], .5) + 10, lerp(fsy, fh[1], .5) + 6], fh], 12, css(robe, 4));
-  if (!climb) {
-    x.save(); x.translate(fh[0], fh[1]); x.rotate(lerp(.25, -1.2, sp));
-    line(x, [[0, 0], [0, -34]], 4.5, '#17121d', 1); line(x, [[0, 0], [0, -34]], 2.6, '#cfd6e2', 1);
-    paint(x, blobPts(0, -42, 7, 11, .04, 14), H('#dfe6f0'), { d: .8, ink: 1.8, lt: [14, 10] }); dab(x, -2, -46, 2, '#ffffff', .9);
-    x.restore();
-  }
-  dab(x, fh[0], fh[1] + 2, 7.5, css(SKIN_Z, 2)); inkLine(x, blobPts(fh[0], fh[1] + 2, 7.5, 7, .1, 10), 1.6, .8);
-  // the head: huge, lumpy, grey-green, stitched
-  const head = blobPts(hcx, hcy, 66, 70, .06, 22);
-  paint(x, head, SKIN_Z, { d: .12, dir: -.5, len: [6, 16], w: [2, 5], lt: [12, -8], ink: 3,
-    tex: (x, b) => { for (let k = 0; k < 4; k++) stain(x, R(b[0] + 15, b[2] - 15), R(b[1] + 10, b[3] - 40), R(4, 8), 'rgba(80,100,60,', .35); radial(x, hcx + 32, hcy + 30, 30, [[0, 'rgba(150,80,110,.3)'], [1, 'rgba(150,80,110,0)']]); } });
-  // ear on the back side
-  paint(x, blobPts(hcx - 52, hcy + 8, 11, 17, .1, 12), css(SKIN_Z, -6) && H('#93a682'), { d: .4, ink: 2 });
-  // stitches across the scalp
-  line(x, [[hcx - 30, hcy - 56], [hcx - 4, hcy - 64], [hcx + 26, hcy - 58]], 1.8, '#3a2a44', .9);
-  for (let k = 0; k < 6; k++) { const t = k / 5, sx = lerp(hcx - 28, hcx + 24, t), sy = hcy - 58 - Math.sin(t * Math.PI) * 6; inkSeg(x, sx - 2, sy - 5, sx + 2, sy + 5, 1.4, '#3a2a44', .9); }
-  // wisps of hair
-  for (let k = 0; k < 7; k++) { const sx = hcx - 40 + k * 9 + R(-3, 3); line(x, [[sx, hcy - 62], [sx + R(-8, 4), hcy - 80], [sx + R(-14, 10), hcy - 88]], 1.3, '#2a2230', .8); }
-  // eyes: one big and droopy, one small and suspicious
-  const ex1 = hcx + 18, ex2 = hcx + 48, ey = hcy - 2 + (p.hurt ? -4 : 0);
-  paint(x, blobPts(ex1, ey, 16, 15, .08, 14), H('#4a3550'), { d: .5, ink: 1.4, shade: 0 });
-  paint(x, blobPts(ex2, ey - 2, 12, 11, .08, 14), H('#4a3550'), { d: .5, ink: 1.4, shade: 0 });
-  if (p.hurt) { for (const ex of [ex1, ex2]) { inkSeg(x, ex - 6, ey - 6, ex + 6, ey + 6, 2.4); inkSeg(x, ex - 6, ey + 6, ex + 6, ey - 6, 2.4); } }
-  else {
-    const lid = p.squint || 0;
-    paint(x, blobPts(ex1 + 2, ey + 2, 11, 10 - lid * 5, .06, 12), H('#efe6b0'), { d: .6, ink: 1.4 });
-    paint(x, blobPts(ex2 + 1, ey, 8, 7 - lid * 3, .06, 12), H('#efe6b0'), { d: .6, ink: 1.4 });
-    dab(x, ex1 + 7, ey + 3, 2.6, '#17121d'); dab(x, ex2 + 4, ey + 1, 2.1, '#17121d');
-    // heavy lids: the critic is unimpressed
-    line(x, [[ex1 - 12, ey - 6 + lid * 4], [ex1 + 14, ey - 3 + lid * 6]], 3, '#17121d', .9);
-    line(x, [[ex2 - 9, ey - 9 + lid * 3], [ex2 + 10, ey - 4 + lid * 4]], 2.6, '#17121d', .9);
-  }
-  line(x, [[ex1 - 14, ey - 20], [ex1 + 12, ey - 18 + (p.brow || 0) * 5]], 3.2, '#17121d', 1);
-  line(x, [[ex2 - 8, ey - 18 + (p.brow || 0) * 4], [ex2 + 12, ey - 22]], 3, '#17121d', 1);
-  // nose: two holes and a stub
-  line(x, [[hcx + 58, ey + 10], [hcx + 66, ey + 22], [hcx + 58, ey + 26]], 2.2, '#17121d', .9);
-  dab(x, hcx + 56, ey + 24, 1.8, '#17121d');
-  // mouth and the loose jaw
-  const jaw = p.jaw || 0, my = hcy + 42;
-  const jawPts = [[hcx + 4, my - 2], [hcx + 62, my - 4], [hcx + 60 + jaw * 4, my + 14 + jaw * 34], [hcx + 34, my + 20 + jaw * 36], [hcx + 8, my + 12 + jaw * 20]];
-  if (jaw > .05) paint(x, polyPts([[hcx + 6, my - 2], [hcx + 62, my - 4], [hcx + 60, my + 12 + jaw * 30], [hcx + 10, my + 10 + jaw * 18]], .6), H('#3a1a28'), { d: .5, ink: 0, shade: 0 });
-  paint(x, { pts: jawPts, s: true }, css(SKIN_Z, -4) && H('#95a684'), { d: .3, dir: 0, ink: 2.6, lt: [6, 0] });
-  for (let k = 0; k < 5; k++) { const tx = hcx + 12 + k * 11; paint(x, rect(tx, my - 4, 7, 7 + (k % 2) * 3, .5), H('#e6dcb8'), { d: .8, ink: 1, shade: 0 }); }
-  for (let k = 0; k < 4; k++) { const tx = hcx + 16 + k * 11, ty = my + 12 + jaw * 28 - k * 1.5; paint(x, rect(tx, ty - 8, 7, 8, .5), H('#ddd0a8'), { d: .8, ink: 1, shade: 0 }); }
-  if (jaw > .5) for (let k = 0; k < 2; k++) line(x, [[hcx + 30 + k * 14, my + 16 + jaw * 30], [hcx + 31 + k * 14, my + 30 + jaw * 34]], 2, 'rgba(160,200,140,.7)', 1);
-  return c;
 }
 const ZOMBIE_POSES = {
   idle: [{ bob: 0, squint: .3 }, { bob: 2, squint: .4 }],
@@ -862,49 +914,33 @@ function drawPatrol(p, seed) {
   dab(x, 36, 0, 6, '#fff3c0', .95);
   x.restore();
   dab(x, 184, shY + 28 + aim * 6, 7, '#e3b08f');
-  // head: cap, glasses, moustache
-  paint(x, blobPts(hcx, hcy, 60, 62, .05, 20), H('#e3b08f'), { d: .12, ink: 3, lt: [12, -8], tex: (x, b) => radial(x, hcx + 36, hcy + 18, 22, [[0, 'rgba(220,90,90,.35)'], [1, 'rgba(220,90,90,0)']]) });
-  paint(x, blobPts(hcx - 50, hcy + 6, 10, 15, .1, 12), H('#d8a080'), { d: .4, ink: 2 });
+  // head: jowly profile, bulb nose, cap, glasses, moustache
+  const j = (u, v) => [hcx + u, hcy + v], skinP = H('#e6b292');
+  const head = { pts: [j(-40, 52), j(-60, 24), j(-62, -16), j(-44, -48), j(0, -60), j(40, -46), j(56, -20), j(58, 0), j(54, 16), j(58, 34), j(40, 54), j(10, 62), j(-16, 62)], s: true };
+  paint(x, head, skinP, { d: .16, dir: -.5, ink: 3.2, lt: [12, -10], shade: .4, tex: (x, b) => { softDark(x, hcx + 34, hcy + 24, 22, 14, '230,90,90', .35); softDark(x, hcx - 26, hcy + 20, 30, 30, '80,40,60', .25); softDark(x, hcx + 10, hcy + 50, 34, 10, '80,40,60', .3); } });
+  paint(x, { pts: [j(-50, -6), j(-60, -10), j(-64, 6), j(-58, 20), j(-48, 18)], s: true }, H('#d89c80'), { d: 1, ink: 2.2, rim: 0 });
+  line(x, [j(-54, 0), j(-58, 8), j(-53, 14)], 1.3, '#5a3020', .8);
+  paint(x, blobPts(hcx + 64, hcy + 10, 14, 12, .05, 16), H('#e8a08a'), { d: 1, ink: 2.6, lt: [10, -8] });   // bulb nose
+  dab(x, hcx + 60, hcy + 16, 2, '#5a2a20');
   const cap = H(seed % 2 ? '#2f4a7a' : '#8e2d33');
-  paint(x, polyPts([[hcx - 58, hcy - 22], [hcx - 50, hcy - 58], [hcx, hcy - 70], [hcx + 46, hcy - 56], [hcx + 56, hcy - 26]], 1.2), cap, { d: .3, ink: 2.6, lt: [10, 0] });
-  paint(x, polyPts([[hcx + 40, hcy - 30], [hcx + 92, hcy - 22], [hcx + 86, hcy - 14], [hcx + 40, hcy - 20]], .6), css(cap, -10) && H(seed % 2 ? '#24385e' : '#6e2228'), { d: .4, ink: 2 });
-  hand(x, 'NW', hcx, hcy - 44, 14, '#efe3c8');
-  for (const ex of [hcx + 16, hcx + 44]) { x.save(); x.lineWidth = 3; x.strokeStyle = '#17121d'; x.beginPath(); x.arc(ex, hcy - 2, 11, 0, TAU); x.stroke(); x.fillStyle = 'rgba(220,235,255,.35)'; x.fill(); x.restore(); dab(x, ex + 3, hcy - 1, 2.6, '#17121d'); }
-  inkSeg(x, hcx + 27, hcy - 3, hcx + 33, hcy - 3, 2.5);
-  line(x, [[hcx + 54, hcy + 4], [hcx + 64, hcy + 14], [hcx + 54, hcy + 18]], 2.4, '#17121d', .9);
-  paint(x, blobPts(hcx + 40, hcy + 26, 24, 8, .15, 14), H('#5a3a2a'), { d: .8, ink: 1.6, dir: 1.2 });
-  line(x, [[hcx + 24, hcy + 40], [hcx + 44, hcy + 42]], 2, '#17121d', .8);
+  paint(x, { pts: [j(-62, -18), j(-56, -48), j(-24, -70), j(18, -70), j(48, -52), j(58, -24), j(20, -30), j(-20, -30)], s: true }, cap, { d: .4, dir: .2, ink: 2.8, lt: [12, -10], shade: .35 });
+  paint(x, { pts: [j(40, -32), j(98, -26), j(96, -18), j(40, -20)], s: true }, H(seed % 2 ? '#24385e' : '#6e2228'), { d: .6, ink: 2.4, lt: [8, -8] });
+  line(x, [j(-60, -18), j(0, -26), j(58, -22)], 2.2, 'rgba(0,0,0,.35)', 1);
+  dab(x, hcx - 10, hcy - 68, 4, css(cap, 10));
+  hand(x, 'NW', hcx - 4, hcy - 46, 14, '#efe3c8');
+  for (const [ex, r] of [[hcx + 18, 10], [hcx + 44, 9]]) {
+    paint(x, blobPts(ex, hcy - 4, r * .7, r * .55, .03, 12), H('#f4f0e6'), { d: 1, ink: 1.2, rim: 0, shade: .2 });
+    dab(x, ex + 3, hcy - 4, 2.6, '#17121d'); dab(x, ex + 3.6, hcy - 5, .9, '#fff');
+    x.save(); x.lineWidth = 2.6; x.strokeStyle = '#17121d'; x.beginPath(); x.arc(ex, hcy - 4, r + 1, 0, TAU); x.stroke(); x.globalCompositeOperation = 'screen'; x.fillStyle = 'rgba(180,200,240,.18)'; x.fill(); x.restore();
+    line(x, [[ex - r + 2, hcy - 4 - r - 4], [ex + r - 2, hcy - 4 - r - 6]], 3, '#5a4030', 1);   // brows
+  }
+  inkSeg(x, hcx + 28, hcy - 5, hcx + 34, hcy - 5, 2.4);
+  paint(x, { pts: [j(30, 22), j(46, 20), j(64, 22), j(74, 30), j(66, 36), j(52, 32), j(40, 34), j(26, 32)], s: true }, H('#5a3a2a'), { d: 1.2, dir: 1.3, len: [3, 8], ink: 1.8, rim: 0 });
+  line(x, [j(34, 44), j(48, 46), j(56, 42)], 2, '#5a2a20', .85);
   return c;
 }
 const PATROL_POSES = { walk: [{ step: 1, bob: 2 }, { step: 0 }, { step: -1, bob: 2 }, { step: 0 }], idle: [{ aim: 0 }, { aim: 1, bob: 1 }], down: [{ down: 1 }] };
 
-/* the dog: scruffy, enormous head, no plan */
-function drawDog(p) {
-  const { c, x } = mk(170, 120);
-  const fur = H('#b08a5a');
-  if (p.down) {
-    paint(x, blobPts(80, 98, 46, 14, .1, 16), fur, { d: .3, ink: 2.2 });
-    for (let k = 0; k < 4; k++) line(x, [[56 + k * 14, 92], [52 + k * 14, 74 + (k % 2) * 6]], 5, '#7a5a3a', 1);
-    paint(x, blobPts(132, 96, 26, 20, .1, 14), fur, { d: .3, ink: 2.4 });
-    for (const ex of [126, 142]) { inkSeg(x, ex - 4, 88, ex + 4, 96, 2); inkSeg(x, ex - 4, 96, ex + 4, 88, 2); }
-    line(x, [[140, 104], [146, 114]], 4, '#d86a7a', 1);
-    return c;
-  }
-  const st = p.step || 0, sniff = p.sniff || 0;
-  const by = 74 - (p.bob || 0);
-  for (const [lx, ph] of [[52, st], [66, -st], [96, -st], [108, st]]) line(x, [[lx, by + 6], [lx + ph * 10, 112]], 6, '#17121d', 1), line(x, [[lx, by + 6], [lx + ph * 10, 111]], 3.6, '#8a6a42', 1);
-  paint(x, blobPts(80, by, 40, 18, .12, 16), fur, { d: .3, dir: 0, ink: 2.4, lt: [10, 0], tex: (x, b) => { for (let k = 0; k < 14; k++) inkSeg(x, R(b[0], b[2]), R(b[1], b[3]), R(b[0], b[2]), R(b[1], b[3]), .8, 'rgba(60,40,20,.4)'); } });
-  line(x, [[42, by - 6], [30, by - 22 - st * 4], [26, by - 30]], 5, '#8a6a42', 1);
-  const hx0 = 124, hy = by - 18 + sniff * 16;
-  paint(x, blobPts(hx0, hy, 30, 26, .12, 16), fur, { d: .3, ink: 2.6, lt: [10, -6] });
-  paint(x, blobPts(hx0 - 14, hy - 22, 9, 16, .15, 10, -.5), H('#6a4a2a'), { d: .4, ink: 2 });
-  paint(x, blobPts(hx0 + 26, hy + 6, 14, 10, .1, 12), css(fur, 10) && H('#c8a070'), { d: .4, ink: 2 });
-  dab(x, hx0 + 38, hy + 2, 4, '#17121d');
-  dab(x, hx0 + 8, hy - 6, 4.2, '#17121d'); dab(x, hx0 + 9, hy - 8, 1.4, '#ffffff');
-  line(x, [[hx0 - 12, hy + 18], [hx0 + 10, hy + 22]], 4, '#b8323c', 1);
-  if (p.bark) paint(x, polyPts([[hx0 + 22, hy + 12], [hx0 + 40, hy + 14], [hx0 + 34, hy + 24]], .4), H('#3a1a28'), { d: .6, ink: 1.6 });
-  return c;
-}
 const DOG_POSES = { run: [{ step: 1, bob: 3, bark: 1 }, { step: 0 }, { step: -1, bob: 3 }, { step: 0, bark: 1 }], sit: [{ sniff: 1 }, { sniff: .6, bob: 1 }], down: [{ down: 1 }] };
 
 /* small things that float: Z's, the earworm note, dust, sparks */
@@ -919,6 +955,195 @@ function heartCanvas(full) {
   return c;
 }
 function crumbCanvas() { const { c, x } = mk(32, 32); paint(x, blobPts(16, 16, 9, 7, .3, 9), H('#d89aa8'), { d: 1, ink: 1.6 }); return c; }
+
+/* =====================================================================
+   ART PASS 2: the critic, redrawn with structure. Skull, brow, hooked
+   nose, sunken sockets, a hinged jaw with bad teeth, a robe with folds.
+   ===================================================================== */
+function softDark(x, cx, cy, rx, ry, col, a) { x.save(); x.translate(cx, cy); x.scale(1, ry / rx); radial(x, 0, 0, rx, [[0, `rgba(${col},${a})`], [1, `rgba(${col},0)`]]); x.restore(); }
+function teethRow(x, x0, x1, y, down, h, seed) {
+  srand(seed); let tx = x0;
+  while (tx < x1) {
+    const w = R(5, 9), hh = h * R(.6, 1.15), gap = rnd() < .18;
+    if (!gap) {
+      const yy = down ? y : y - hh, lean = R(-1.5, 1.5);
+      const sh = { pts: [[tx, yy + (down ? 0 : hh)], [tx + lean, yy + (down ? hh : 0)], [tx + w + lean, yy + (down ? hh * R(.8, 1) : 0)], [tx + w, yy + (down ? 0 : hh)]], s: false };
+      paint(x, sh, H(pick(['#e6dcb0', '#d8c890', '#ece4c8', '#cbb878'])), { d: 2, len: [2, 5], w: [1, 2], ink: 1.3, inkA: .9, rim: 0, shade: .25, lt: [down ? -8 : 8, 0] });
+    }
+    tx += w + R(.5, 2);
+  }
+}
+function drawZombie(p) {
+  const { c, x } = mk(240, 300);
+  const cr = p.crouch || 0, bob = p.bob || 0, st = p.step || 0, lean = p.lean || 0, climb = p.climb || 0;
+  const hipY = 258 + cr * 18 - bob, shY = 208 + cr * 34 - bob, hcx = 116 + lean * 12, hcy = 138 + cr * 46 - bob + (p.hurt ? 8 : 0);
+  const robe = H('#c48e92'), robeDk = H('#9a6470'), skin = H('#a3b392'), pj = ['#5c79a8', '#6d8cbf'];
+  const seed = Math.floor(rnd() * 1e6);
+  // --- back arm with the notebook ---
+  const bk = p.book || 0;
+  const bsx = 98, bsy = shY + 10;
+  const bh = climb ? [100 - 6 * (p.cph || 0), shY - 72 + (p.cph || 0) * 20] : [lerp(92, 138, bk), lerp(shY + 48, shY + 14, bk)];
+  const sleeve = (x0, y0, x1, y1, col, w0 = 13, w1 = 10) => {
+    const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L, mx = (x0 + x1) / 2 + nx * 4, my = (y0 + y1) / 2 + ny * 4;
+    paint(x, { pts: [[x0 + nx * w0, y0 + ny * w0], [mx + nx * (w0 + w1) / 2, my + ny * (w0 + w1) / 2], [x1 + nx * w1, y1 + ny * w1], [x1 - nx * w1, y1 - ny * w1], [mx - nx * (w0 + w1) / 2, my - ny * (w0 + w1) / 2], [x0 - nx * w0, y0 - ny * w0]], s: true }, col, { d: .4, dir: Math.atan2(dy, dx), dj: .2, len: [6, 14], ink: 2.2, lt: [8, -8] });
+    paint(x, blobPts(x1, y1, w1 * .9, w1 * .9, .05, 12), css(col, 12) && H('#e0b8bc'), { d: .6, ink: 1.8, rim: 0 });
+  };
+  const handAt = (hx, hy, rot) => {
+    x.save(); x.translate(hx, hy); x.rotate(rot);
+    paint(x, { pts: [[-6, -2], [-2, -8], [6, -8], [10, -4], [12, 2], [8, 7], [0, 8], [-6, 5]], s: true }, skin, { d: 1, ink: 1.8, lt: [10, -8], rim: 0 });
+    for (let k = 0; k < 3; k++) line(x, [[6, -5 + k * 4], [12, -4 + k * 4.4]], 1.1, '#17121d', .7);
+    x.restore();
+  };
+  sleeve(bsx, bsy, bh[0], bh[1], robeDk, 11, 9);
+  if (!climb) {
+    x.save(); x.translate(bh[0] + 4, bh[1] - 4); x.rotate(-.25 - bk * .25);
+    paint(x, rect(-10, -18, 24, 30, .4), H('#6b4a32'), { d: .6, ink: 2, lt: [10, -8] });
+    paint(x, rect(-6, -15, 18, 24, .4), H('#f0e6cc'), { d: .6, ink: 1.2, rim: 0, shade: .1 });
+    for (let k = 0; k < 4; k++) line(x, [[-3, -10 + k * 5], [3, -10 + k * 5 + R(-1, 1)], [9 - (k === 3 ? 6 : 0), -10 + k * 5]], .9, '#2a2440', .7);
+    line(x, [[-10, -18], [-10, 12]], 2.4, '#3a2a20', 1);
+    x.restore();
+  }
+  handAt(bh[0], bh[1] + 2, bk ? -.6 : .4);
+  // --- legs: striped pajama pants, mismatched slippers ---
+  for (const side of [-1, 1]) {
+    const ph = side * st, hx0 = 118 + side * 11, fx = hx0 + ph * 18;
+    const fy = 292 - (climb ? (side > 0 ? (p.cph || 0) * 22 : (1 - (p.cph || 0)) * 22) : Math.max(0, -ph) * 6);
+    const kx = lerp(hx0, fx, .5) + 8 + cr * 14, ky = lerp(hipY, fy, .5) - cr * 4;
+    const col = H(pj[side < 0 ? 0 : 1]);
+    const lp = { pts: [[hx0 - 8, hipY], [kx - 7, ky], [fx - 6, fy - 8], [fx + 6, fy - 8], [kx + 7, ky], [hx0 + 8, hipY]], s: true };
+    paint(x, lp, col, { d: .5, dir: 1.57, ink: 2.2, lt: [6, -10], tex: (x, b) => { for (let yy = b[1] + 3; yy < b[3]; yy += 7) line(x, [[b[0], yy], [b[2], yy + 2]], 2.4, 'rgba(240,236,224,.75)', 1); } });
+    const bunny = side > 0;
+    paint(x, { pts: [[fx - 12, fy], [fx - 10, fy - 9], [fx + 4, fy - 12], [fx + 18, fy - 7], [fx + 20, fy], [fx + 4, fy + 2]], s: true }, H(bunny ? '#e7b4c4' : '#7a5a44'), { d: .6, ink: 2, lt: [10, -8] });
+    if (bunny) { for (const e of [-1, 1]) paint(x, blobPts(fx + 10 + e * 4, fy - 18, 3, 8, .1, 10, e * .3), H('#f0c8d4'), { d: .6, ink: 1.4, rim: 0 }); dab(x, fx + 18, fy - 7, 1.6, '#17121d'); }
+  }
+  // --- the bathrobe ---
+  const rx = 120 + lean * 6, top = shY - 2, hem = hipY + 14;
+  const robeSh = { pts: [[rx - 28, top], [rx - 38, top + 14], [rx - 42, (top + hem) / 2], [rx - 44, hem - 4], [rx - 30, hem + 2], [rx - 10, hem - 2], [rx + 8, hem + 3], [rx + 30, hem], [rx + 44, hem - 6], [rx + 40, (top + hem) / 2], [rx + 36, top + 14], [rx + 26, top]], s: true };
+  paint(x, robeSh, robe, { d: .3, dir: 1.5, dj: .2, len: [8, 20], w: [2, 5], lt: [8, -12], ink: 2.8, shade: .38,
+    tex: (x, b) => {
+      srand(seed); for (let k = 0; k < 2; k++) stain(x, R(b[0] + 12, b[2] - 12), R(b[1] + 22, b[3] - 10), R(4, 8), 'rgba(110,70,40,', .5);
+      stain(x, R(b[0] + 12, b[2] - 12), R(b[1] + 14, b[3] - 10), R(3, 5), 'rgba(90,120,60,', .6);
+      for (const fx of [-20, -6, 14, 28]) line(x, [[rx + fx, top + 40], [rx + fx + R(-4, 4), (top + hem) / 2 + 10], [rx + fx + R(-6, 6), hem - 4]], 1.4, 'rgba(60,20,40,.45)', 1);
+    } });
+  // shawl collar
+  paint(x, { pts: [[rx - 26, top + 2], [rx - 6, top + 40], [rx + 2, top + 46], [rx + 10, top + 38], [rx + 26, top + 2], [rx + 14, top + 6], [rx + 2, top + 30], [rx - 12, top + 6]], s: true }, H('#e0aab0'), { d: .6, ink: 1.8, lt: [10, -8] });
+  paint(x, { pts: [[rx - 12, top + 4], [rx + 2, top + 30], [rx + 14, top + 4]], s: true }, H('#6e8aa8'), { d: .6, ink: 1.4, rim: 0 });  // pajama top
+  // belt with a knot and tails
+  line(x, [[rx - 42, top + 44], [rx, top + 48], [rx + 42, top + 42]], 7, '#7a3a4e', 1); line(x, [[rx - 42, top + 41], [rx, top + 45], [rx + 42, top + 39]], 1.6, 'rgba(255,220,230,.3)', 1);
+  paint(x, blobPts(rx + 10, top + 47, 6, 5, .1, 10), H('#7a3a4e'), { d: 1, ink: 1.6, rim: 0 });
+  line(x, [[rx + 8, top + 50], [rx + 14, top + 66], [rx + 10, top + 74]], 5, '#7a3a4e', 1); line(x, [[rx + 12, top + 50], [rx + 22, top + 64], [rx + 20, top + 70]], 5, '#6a2a3e', 1);
+  // --- front arm with the tasting spoon ---
+  const sp = p.spoon || 0;
+  const fsx = 144, fsy = shY + 10;
+  const fh = climb ? [140 + 6 * (p.cph || 0), shY - 78 + (1 - (p.cph || 0)) * 20] : p.hurt ? [170, shY - 22] : [lerp(160, 172, sp), lerp(shY + 46, shY - 72, sp)];
+  sleeve(fsx, fsy, fh[0], fh[1], robe, 12, 10);
+  if (!climb) {
+    x.save(); x.translate(fh[0] + 2, fh[1] - 2); x.rotate(lerp(.25, -1.2, sp));
+    line(x, [[0, 2], [1, -20], [0, -36]], 5, '#17121d', 1); line(x, [[0, 2], [1, -20], [0, -36]], 3, '#c8d0dc', 1);
+    paint(x, { pts: [[0, -34], [-7, -40], [-8, -48], [-4, -55], [0, -56], [4, -55], [8, -48], [7, -40]], s: true }, H('#dfe6f0'), { d: 1, ink: 2, lt: [14, -12] });
+    x.save(); x.globalCompositeOperation = 'screen'; radial(x, 3, -50, 6, [[0, 'rgba(255,255,255,.95)'], [1, 'rgba(255,255,255,0)']]); x.restore();
+    x.restore();
+  }
+  handAt(fh[0], fh[1] + 2, -.4 - sp * .8);
+  // --- neck ---
+  paint(x, { pts: [[hcx - 14, hcy + 46], [hcx - 12, shY + 6], [hcx + 14, shY + 6], [hcx + 16, hcy + 46]], s: false }, skin, { d: 1, ink: 2, lt: [0, -10], rim: 0 });
+  // --- the head ---
+  const j = (a, b) => [hcx + a, hcy + b];
+  const skull = { pts: [j(-36, 56), j(-62, 34), j(-72, -2), j(-62, -46), j(-30, -72), j(8, -76), j(44, -62), j(64, -34), j(70, -14), j(64, -4), j(80, 18), j(68, 26), j(68, 36), j(46, 44), j(10, 50)], s: true };
+  paint(x, skull, skin, { d: .14, dir: -.6, dj: .5, len: [6, 18], w: [2, 5], lt: [14, -12], ink: 3.2, shade: .42,
+    tex: (x, b) => {
+      srand(seed + 1);
+      softDark(x, hcx + 34, hcy - 2, 34, 22, '60,30,70', .55);               // sockets
+      softDark(x, hcx + 20, hcy + 30, 22, 14, '50,40,60', .38);              // cheek hollow
+      softDark(x, hcx - 30, hcy + 20, 40, 34, '40,40,70', .25);              // back of the skull in shade
+      x.save(); x.globalCompositeOperation = 'screen'; softDark(x, hcx + 10, hcy - 46, 46, 22, '230,240,200', .22); softDark(x, hcx + 52, hcy - 18, 14, 6, '230,240,210', .35); x.restore();
+      for (let k = 0; k < 5; k++) stain(x, R(b[0] + 18, b[2] - 20), R(b[1] + 12, b[3] - 40), R(3, 7), 'rgba(80,100,60,', .3);
+      line(x, [[hcx - 40, hcy - 30], [hcx - 34, hcy - 16], [hcx - 40, hcy - 4]], 1.2, 'rgba(90,60,120,.45)', 1);   // a vein
+    } });
+  // ear
+  paint(x, { pts: [j(-50, -6), j(-60, -12), j(-66, 4), j(-62, 20), j(-50, 22), j(-46, 8)], s: true }, H('#97a886'), { d: 1, ink: 2.2, lt: [8, -6], rim: 0 });
+  line(x, [j(-54, -2), j(-60, 6), j(-54, 14)], 1.4, '#3a2a44', .8);
+  // stitches across the scalp
+  line(x, [j(-34, -58), j(-6, -66), j(26, -60)], 2, '#3a2a44', .9);
+  for (let k = 0; k < 7; k++) { const t = k / 6, sx = lerp(hcx - 32, hcx + 24, t), sy = hcy - 60 - Math.sin(t * Math.PI) * 6; inkSeg(x, sx - 2, sy - 5, sx + 2, sy + 5, 1.6, '#3a2a44', .9); }
+  // wisps of hair
+  srand(seed + 2);
+  for (let k = 0; k < 9; k++) { const sx = hcx - 44 + k * 9 + R(-3, 3), sy = hcy - 64 - Math.sin(k / 8 * Math.PI) * 10; line(x, [[sx, sy], [sx + R(-10, 4), sy - 16], [sx + R(-16, 10), sy - 26]], 1.3, '#2a2230', .85); }
+  // eyes
+  const ex1 = hcx + 24, ex2 = hcx + 52, ey = hcy - 4 + (p.hurt ? -4 : 0);
+  if (p.hurt) { for (const ex of [ex1, ex2]) { inkSeg(x, ex - 7, ey - 7, ex + 7, ey + 7, 2.6); inkSeg(x, ex - 7, ey + 7, ex + 7, ey - 7, 2.6); } }
+  else {
+    const lid = p.squint || 0;
+    for (const [ex, r] of [[ex1, 12], [ex2, 8.5]]) {
+      const eye = blobPts(ex, ey + 1, r, r * .9, .03, 16);
+      paint(x, eye, H('#efe4b4'), { d: 1, ink: 1.6, lt: [4, -10], rim: 0, shade: .35 });
+      x.save(); P(x, eye); x.clip();
+      for (let k = 0; k < 3; k++) line(x, [[ex - r, ey + R(-4, 4)], [ex - r * .4, ey + R(-3, 3)]], .7, 'rgba(190,60,60,.55)', 1);
+      dab(x, ex + r * .45, ey + 2, r * .26, '#17121d'); dab(x, ex + r * .38, ey + .5, r * .09, '#ffffff', .9);
+      // heavy upper lid: the critic is unimpressed
+      x.fillStyle = css(skin, -14); x.beginPath(); x.rect(ex - r - 2, ey - r - 2, r * 2 + 4, r * (.55 + lid * .7)); x.fill();
+      x.restore();
+      line(x, [[ex - r - 1, ey - r + r * (.55 + lid * .7)], [ex + r + 1, ey - r + r * (.5 + lid * .7)]], 2.6, '#17121d', .95);
+      line(x, [[ex - r * .8, ey + r + 3], [ex, ey + r + 5], [ex + r * .8, ey + r + 3]], 1.3, 'rgba(70,30,80,.7)', 1);  // bags
+    }
+  }
+  line(x, [[ex1 - 16, ey - 20], [ex1, ey - 23], [ex1 + 12, ey - 19 + (p.brow || 0) * 5]], 3.6, '#17121d', 1);
+  line(x, [[ex2 - 8, ey - 18 + (p.brow || 0) * 4], [ex2 + 4, ey - 22], [ex2 + 12, ey - 21]], 3.2, '#17121d', 1);
+  dab(x, hcx + 70, hcy + 18, 2.2, '#17121d');                                          // nostril
+  // mouth and the loose jaw (hinged at the cheek)
+  const jaw = p.jaw || 0, hx = hcx + 8, hy = hcy + 40, ang = jaw * .55;
+  const mouthIn = { pts: [j(14, 36), j(66, 34), j(66, 46 + jaw * 30), j(30, 50 + jaw * 34), j(12, 46)], s: true };
+  if (jaw > .05) { paint(x, mouthIn, H('#3a1428'), { d: .6, ink: 0, shade: 0, rim: 0 }); if (jaw > .4) paint(x, blobPts(hcx + 44, hcy + 52 + jaw * 22, 12, 6, .1, 12), H('#b85a6a'), { d: 1, ink: 1.4, rim: 0 }); }
+  teethRow(x, hcx + 22, hcx + 66, hcy + 34, true, 9, seed + 3);
+  x.save(); x.translate(hx, hy); x.rotate(ang);
+  const jawSh = { pts: [[-4, -2], [20, 2], [46, -2], [62, -4], [62, 6], [54, 16], [34, 22], [10, 18], [-2, 10]], s: true };
+  paint(x, jawSh, H('#99aa88'), { d: .8, dir: 0, ink: 2.8, lt: [-4, -10], shade: .45 });
+  teethRow(x, 16, 58, 2, false, 8, seed + 4);
+  if (jaw > .5) for (let k = 0; k < 2; k++) line(x, [[30 + k * 14, 18], [31 + k * 14, 30 + k * 6], [30 + k * 14, 38]], 2, 'rgba(170,210,150,.75)', 1);
+  x.restore();
+  return c;
+}
+
+/* the dog: scruffy terrier, enormous head, no plan */
+function drawDog(p) {
+  const { c, x } = mk(170, 120);
+  const fur = H('#b48c5a'), dark = H('#6a4a2a');
+  const seed = Math.floor(rnd() * 1e6);
+  if (p.down) {
+    contactShadow(x, 86, 110, 60, 8, .4);
+    paint(x, blobPts(80, 98, 46, 15, .1, 16), fur, { d: .5, ink: 2.4, lt: [10, -6] });
+    for (let k = 0; k < 4; k++) line(x, [[56 + k * 14, 90], [52 + k * 14, 72 + (k % 2) * 6]], 6, '#17121d', 1), line(x, [[56 + k * 14, 90], [52 + k * 14, 73 + (k % 2) * 6]], 3.6, '#8a6a42', 1);
+    paint(x, blobPts(132, 94, 26, 20, .1, 14), fur, { d: .5, ink: 2.6, lt: [10, -6] });
+    for (const ex of [126, 142]) { inkSeg(x, ex - 4, 86, ex + 4, 94, 2); inkSeg(x, ex - 4, 94, ex + 4, 86, 2); }
+    line(x, [[140, 104], [146, 114]], 4, '#d86a7a', 1);
+    return c;
+  }
+  const st = p.step || 0, sniff = p.sniff || 0, by = 74 - (p.bob || 0);
+  contactShadow(x, 84, 112, 56, 7, .45);
+  for (const [lx, ph, back] of [[52, st, 1], [66, -st, 0], [96, -st, 1], [108, st, 0]]) {
+    const col = back ? '#7a5a3a' : '#9a7a4a';
+    line(x, [[lx, by + 4], [lx + ph * 8, by + 22], [lx + ph * 12, 110]], 7.5, '#17121d', 1); line(x, [[lx, by + 4], [lx + ph * 8, by + 22], [lx + ph * 12, 109]], 4.6, col, 1);
+    paint(x, blobPts(lx + ph * 12 + 3, 110, 6, 3.5, .1, 10), H(col), { d: 1, ink: 1.6, rim: 0 });
+  }
+  // scruffy body
+  const body = { pts: [[38, by - 4], [52, by - 16], [80, by - 18], [108, by - 16], [122, by - 6], [118, by + 12], [96, by + 16], [64, by + 16], [42, by + 12], [34, by + 2]], s: true };
+  paint(x, body, fur, { d: .5, dir: .3, len: [5, 12], ink: 2.6, lt: [10, -8], tex: (x, b) => { srand(seed); for (let k = 0; k < 30; k++) { const px = R(b[0], b[2]), py = R(b[1], b[3]); line(x, [[px, py], [px + R(-3, 3), py + R(4, 8)]], 1, 'rgba(60,40,20,.5)', 1); } paint(x, blobPts(70, by - 6, 20, 9, .2, 12), dark, { d: .8, ink: 0, rim: 0 }); } });
+  for (let k = 0; k < 6; k++) line(x, [[44 + k * 12, by + 14], [42 + k * 12, by + 21]], 1.6, '#17121d', .8);   // belly fringe
+  line(x, [[40, by - 6], [28, by - 22 - st * 4], [24, by - 32]], 6, '#17121d', 1); line(x, [[40, by - 6], [28, by - 22 - st * 4], [24, by - 32]], 3.6, '#9a7a4a', 1);
+  // head
+  const hx0 = 128, hy = by - 18 + sniff * 16;
+  paint(x, { pts: [[hx0 - 24, hy + 10], [hx0 - 26, hy - 10], [hx0 - 12, hy - 24], [hx0 + 10, hy - 24], [hx0 + 24, hy - 12], [hx0 + 40, hy - 4], [hx0 + 42, hy + 8], [hx0 + 28, hy + 18], [hx0 + 4, hy + 24], [hx0 - 16, hy + 20]], s: true }, fur, { d: .6, ink: 2.8, lt: [12, -8], shade: .4 });
+  paint(x, { pts: [[hx0 - 16, hy - 16], [hx0 - 26, hy - 36], [hx0 - 10, hy - 30], [hx0 - 4, hy - 20]], s: true }, dark, { d: .8, ink: 2.2, rim: 0 });     // ear up
+  paint(x, { pts: [[hx0 - 2, hy - 22], [hx0 + 6, hy - 34], [hx0 + 14, hy - 26], [hx0 + 10, hy - 18]], s: true }, dark, { d: .8, ink: 2, rim: 0 });       // ear flopped
+  for (let k = 0; k < 6; k++) line(x, [[hx0 + 22 + k * 3, hy + 10], [hx0 + 21 + k * 3, hy + 20]], 1.4, '#e8dcc0', .9);                                 // beard
+  paint(x, blobPts(hx0 + 41, hy - 2, 5, 4, .1, 10), H('#17121d'), { d: 1, ink: 1, rim: 0 }); dab(x, hx0 + 42, hy - 4, 1.3, '#ffffff', .8);
+  paint(x, blobPts(hx0 + 10, hy - 8, 6, 6, .05, 12), H('#f0e8d0'), { d: 1, ink: 1.6, rim: 0 }); dab(x, hx0 + 12, hy - 8, 3, '#17121d'); dab(x, hx0 + 13, hy - 9.5, 1.1, '#ffffff');
+  line(x, [[hx0 + 2, hy - 16], [hx0 + 16, hy - 15]], 2.6, '#17121d', 1);
+  line(x, [[hx0 - 20, hy + 14], [hx0 - 6, hy + 22], [hx0 + 8, hy + 22]], 5, '#b8323c', 1);
+  dab(x, hx0 - 4, hy + 26, 3, '#e8c86a');
+  if (p.bark) paint(x, { pts: [[hx0 + 22, hy + 10], [hx0 + 42, hy + 10], [hx0 + 34, hy + 24]], s: true }, H('#3a1a28'), { d: 1, ink: 1.8, rim: 0 });
+  return c;
+}
 
 /* =====================================================================
    THE BRAIN TABLE. Names, points, lines and effects exactly as written.
@@ -1281,6 +1506,44 @@ void main(){
   gl_FragColor = vec4(col, 1.0);
 }`;
 
+
+const FS_PAINT = `
+uniform sampler2D tI; uniform vec2 uTex; uniform float uRad;
+varying vec2 vUv;
+void main(){
+  vec2 uv = vUv;
+  vec2 o = uTex*1.5;
+  vec3 l = texture2D(tI, uv - vec2(o.x, 0.0)).rgb, r = texture2D(tI, uv + vec2(o.x, 0.0)).rgb;
+  vec3 d = texture2D(tI, uv - vec2(0.0, o.y)).rgb, u = texture2D(tI, uv + vec2(0.0, o.y)).rgb;
+  vec3 gx = (r - l)*0.5, gy = (u - d)*0.5;
+  float E = dot(gx, gx), F = dot(gx, gy), G = dot(gy, gy);
+  float disc = sqrt((E - G)*(E - G) + 4.0*F*F);
+  float l1 = 0.5*(E + G + disc), l2 = 0.5*(E + G - disc);
+  vec2 t = vec2(l1 - E, -F); t = dot(t, t) > 1e-9 ? normalize(t) : vec2(0.0, 1.0);
+  float A = (l1 + l2) > 1e-6 ? (l1 - l2)/(l1 + l2) : 0.0;
+  float ea = uRad*(1.0 + A), eb = uRad/(1.0 + A);
+  mat2 Rm = mat2(t.x, t.y, -t.y, t.x);
+  vec3 c0 = texture2D(tI, uv).rgb;
+  vec3 acc = vec3(0.0); float wsum = 0.0;
+  for(int k = 0; k < 8; k++){
+    vec3 m = c0, sq = c0*c0; float n = 1.0;
+    for(int i = 1; i <= 3; i++){
+      for(int j = -1; j <= 1; j++){
+        float ang = (float(k) + 0.5 + float(j)*0.34)*0.785398;
+        vec2 v = vec2(cos(ang), sin(ang))*(float(i)/3.0);
+        v = Rm*vec2(v.x*ea, v.y*eb);
+        vec3 c = texture2D(tI, uv + v*uTex).rgb;
+        m += c; sq += c*c; n += 1.0;
+      }
+    }
+    m /= n; vec3 var = abs(sq/n - m*m);
+    float s2 = var.r + var.g + var.b;
+    float w = 1.0/(1.0 + pow(s2*600.0, 4.0));
+    acc += m*w; wsum += w;
+  }
+  gl_FragColor = vec4(acc/max(wsum, 1e-5), 1.0);
+}`;
+
 async function makeThree(host) {
   const THREE = await import(THREE_URL);
   const canvas = document.createElement('canvas'); host.appendChild(canvas);
@@ -1331,7 +1594,8 @@ async function makeThree(host) {
   // post-processing targets
   let post = !flat, W = 1, Hh = 1, pr = 1, quality = 2;
   const RT = (w, h, ms) => new THREE.WebGLRenderTarget(w, h, { type: THREE.UnsignedByteType, samples: ms ? 4 : 0, depthBuffer: false });
-  let rtS, rtG, rtA, rtB;
+  let rtS, rtG, rtA, rtB, rtK;
+  const paintM = new THREE.ShaderMaterial({ uniforms: { tI: { value: null }, uTex: { value: new THREE.Vector2() }, uRad: { value: 4 } }, vertexShader: VS_FS, fragmentShader: FS_PAINT, depthTest: false, depthWrite: false });
   const fsGeo = new THREE.PlaneGeometry(2, 2), fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const paperTex = texFor(paperCanvas(512, '#efe3c8', .7)); paperTex.wrapS = paperTex.wrapT = THREE.MirroredRepeatWrapping;
   const blurM = new THREE.ShaderMaterial({ uniforms: { tI: { value: null }, uDir: { value: new THREE.Vector2() }, uThr: { value: 0 } }, vertexShader: VS_FS, fragmentShader: FS_BLUR, depthTest: false, depthWrite: false });
@@ -1346,8 +1610,8 @@ async function makeThree(host) {
     pr = Math.min(devicePixelRatio || 1, quality >= 2 ? 2 : quality === 1 ? 1.35 : 1);
     renderer.setPixelRatio(pr); renderer.setSize(W, Hh, false);
     const pw = Math.round(W * pr), ph = Math.round(Hh * pr);
-    for (const r of [rtS, rtG, rtA, rtB]) if (r) r.dispose();
-    rtS = RT(pw, ph, true); rtG = RT(pw >> 1, ph >> 1); rtA = RT(pw >> 2, ph >> 2); rtB = RT(pw >> 2, ph >> 2);
+    for (const r of [rtS, rtG, rtA, rtB, rtK]) if (r) r.dispose();
+    rtS = RT(pw, ph, true); rtG = RT(pw >> 1, ph >> 1); rtA = RT(pw >> 2, ph >> 2); rtB = RT(pw >> 2, ph >> 2); rtK = RT(pw, ph, false);
     postU.uRes.value.set(pw, ph); postU.uAspect.value = W / Hh; SU.uPix.value = pr;
   }
   resize();
@@ -1407,7 +1671,9 @@ async function makeThree(host) {
           blurM.uniforms.tI.value = rtA.texture; blurM.uniforms.uThr.value = 0; blurM.uniforms.uDir.value.set(0, 1.6 / rtA.height); fsPass(blurM, rtB); src = rtB;
         }
         const p = v.post;
-        postU.tS.value = rtS.texture; postU.tG.value = rtG.texture; postU.tB.value = rtB.texture; postU.uTime.value = t;
+        let sceneTex = rtS.texture;
+        if (quality >= 1 && Q.get('paint') !== '0') { paintM.uniforms.tI.value = rtS.texture; paintM.uniforms.uTex.value.set(1 / rtS.width, 1 / rtS.height); paintM.uniforms.uRad.value = (quality >= 2 ? 4.5 : 3.2) * pr; fsPass(paintM, rtK); sceneTex = rtK.texture; }
+        postU.tS.value = sceneTex; postU.tG.value = rtG.texture; postU.tB.value = rtB.texture; postU.uTime.value = t;
         postU.uJunk.value = p.junk; postU.uGold.value = p.gold; postU.uFade.value = p.fade; postU.uDawn.value = p.dawn;
         postU.uCA.value = quality >= 2 ? 1 : 0; postU.uBloom.value = 1.25;
         fsPass(postM, null);
@@ -1614,7 +1880,7 @@ async function buildArt(say) {
   ART.winFrame = windowFrameCanvas(); ART.spill = windowSpillCanvas(); ART.chimney = [chimneyCanvas(1), chimneyCanvas(2)];
   ART.ladder = ladderCanvas(5); ART.plank = plankCanvas(6); ART.alley = [alleyCanvas(7), alleyCanvas(8)]; ART.lamp = lampPostCanvas();
   ART.glow = glowDotCanvas(); ART.glowW = glowDotCanvas('255,255,255'); ART.pool = poolCanvas(); ART.drain = drainCanvas(); ART.cem = cemeteryCanvas(); await tick();
-  ART.fg = { hedge: [fgCanvas('hedge', 1), fgCanvas('hedge', 2), fgCanvas('hedge', 3)], hydrant: fgCanvas('hydrant', 4), fence: [fgCanvas('fence', 5), fgCanvas('fence', 6)], branch: [fgCanvas('branch', 7), fgCanvas('branch', 8), fgCanvas('branch', 9)], gutter: [fgCanvas('gutter', 10), fgCanvas('gutter', 11)], mailbox: fgCanvas('mailbox', 12), wire: fgCanvas('wire', 13) };
+  ART.fg = { hedge: [fgCanvas('hedge', 1), fgCanvas('hedge', 2), fgCanvas('hedge', 3)], trunk: [fgCanvas('trunk', 4)], fence: [fgCanvas('fence', 5), fgCanvas('fence', 6)], branch: [fgCanvas('branch', 7), fgCanvas('branch', 8), fgCanvas('branch', 9)], gutter: [fgCanvas('gutter', 10), fgCanvas('gutter', 11)], wire: fgCanvas('wire', 13) };
   ART.cone = coneCanvas(); ART.mark = markCanvas(); await tick();
   say('drawing the zombie');
   ART.Z = {}; for (const k in ZOMBIE_POSES) ART.Z[k] = ZOMBIE_POSES[k].map((p, j) => { srand(900 + j * 7 + k.length * 31); return drawZombie(p); }); await tick();
@@ -1656,7 +1922,7 @@ function buildStreet() {
     const x0 = houseX(i), st = HOUSE_STYLE[i];
     const h = { i, x0, doorX: x0 + DOOR_OFF, winX: x0 + WIN_OFF, ladder: (i % 2 === 0 || i === NH - 1) ? (st.ladderLeft ? x0 + 24 : x0 + HW - 24) : null, chimX: st.ladderLeft ? x0 + HW - 70 : x0 + 70, num: st.num, seed: R(0, 10) };
     if (i === NH - 1 && !st.ladderLeft) h.chimX = x0 + 70;
-    h.body = spr({ tex: ART.houses[i], x: x0 + HW / 2, y: 0, w: HW + 40, h: 560, z: 30 });
+    h.body = spr({ tex: ART.houses[i], x: x0 + HW / 2, y: 0, w: HW + 40, h: 580, z: 30 });
     h.spill = spr({ tex: ART.spill, x: h.winX, y: -40, w: 240, h: 90, z: 27, blend: 'add', alpha: 0 });
     h.glowS = spr({ tex: ART.winGlow.lamp, x: h.winX, y: 92, w: 104, h: 106, z: 40, blend: 'add', glow: 1.1, alpha: 0 });
     h.curL = spr({ tex: ART.curtains[i][0], x: h.winX - 52, y: 199, w: 40, h: 104, ax: 0, ay: 1, z: 41, sway: 3, swayPh: i, minL: .12 });
@@ -1664,7 +1930,7 @@ function buildStreet() {
     h.frame = spr({ tex: ART.winFrame, x: h.winX, y: 72, w: 128, h: 136, z: 42 });
     h.mark = spr({ tex: ART.mark, x: h.doorX, y: 50, w: 46, h: 46, ay: .5, z: 43, vis: false });
     if (h.ladder) spr({ tex: ART.ladder, x: h.ladder, y: 0, w: 44, h: DECK + 40, z: 33 });
-    h.chim = spr({ tex: ART.chimney[i % 2], x: h.chimX, y: DECK - 2, w: 58, h: 118, z: 52 });
+    h.chim = spr({ tex: ART.chimney[i % 2], x: h.chimX, y: DECK + 4, w: 54, h: 226, z: 52 });
     if (i < NH - 1) { spr({ tex: ART.alley[i % 2], x: x0 + HW + GAP / 2, y: 0, w: GAP + 20, h: 120, z: 29 }); spr({ tex: ART.plank, x: x0 + HW + GAP / 2, y: DECK - 18, w: GAP + 30, h: 22, z: 31 }); }
     S.houses.push(h);
   }
@@ -1685,10 +1951,10 @@ function buildStreet() {
   srand(5150);
   const FP = 1.32, fx0 = 400 * FP - 900, fx1 = (WORLD_W - 400) * FP + 900;
   for (let fx = fx0; fx < fx1; fx += R(380, 760)) {
-    const kind = pick(['hedge', 'hedge', 'fence', 'hydrant', 'mailbox', 'hedge']);
+    const kind = pick(['hedge', 'hedge', 'fence', 'hedge']);
     const tex = Array.isArray(ART.fg[kind]) ? pick(ART.fg[kind]) : ART.fg[kind];
-    const sc = kind === 'hedge' || kind === 'fence' ? 1 : 1.1;
-    S.fg.push(spr({ tex, x: fx, y: -326, w: tex.width * sc, h: tex.height * sc * (kind === 'fence' ? .8 : 1), par: FP, parY: 0, z: 70, lit: 0, tint: [1, 1, 1] }));
+    const sc = kind === 'trunk' ? 1.1 : 1;
+    S.fg.push(spr({ tex, x: fx, y: kind === 'trunk' ? -340 : -326, w: tex.width * sc, h: tex.height * sc * (kind === 'fence' ? .8 : 1), par: FP, parY: 0, z: 70, lit: 0, tint: [1, 1, 1] }));
   }
   for (let fx = fx0; fx < fx1; fx += R(600, 1100)) {
     const kind = rnd() < .6 ? 'branch' : 'gutter';
@@ -2246,7 +2512,7 @@ async function boot() {
   G.mode = 'title'; G.cam.x = 1000;
   last = performance.now();
   requestAnimationFrame(loop);
-  window.__msr = { G, PL, S, BRAINS, get renderer() { return REN && REN.kind; }, get flat() { return REN && REN.flat; } };
+  window.__art = ART; window.__msr = { G, PL, S, BRAINS, get renderer() { return REN && REN.kind; }, get flat() { return REN && REN.flat; } };
 }
 boot().catch(e => { console.error(e); UI.load.textContent = 'Something broke while painting: ' + (e && e.message); });
 </script>

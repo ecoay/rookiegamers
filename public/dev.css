@@ -130,3 +130,10 @@
   .tools button, .tools a { flex: 1 1 auto; }
   .ed .two { grid-template-columns: 1fr; }
 }
+
+/* Hackathon entry box in a game panel */
+.hkin { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.hkin h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 14px; }
+.hkin p { margin: 4px 0; }
+.hkin .acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.hkin select { background: var(--panel2); color: var(--ink); border: 1px solid var(--line2); border-radius: 8px; padding: 6px 8px; max-width: 100%; }

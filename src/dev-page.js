@@ -64,7 +64,15 @@ ${chk('socialAccounts', "Uses players' linked social accounts (ids and handles)"
 <div class="acts"><button class="btn small" type="submit">Save</button><span class="msg" role="status"></span></div></form>`;
 }
 
-function pane(g, studios, plays, m) {
+// Enter a game into a hackathon without publishing it on the main site.
+function hackBlock(g, hacks, entered) {
+  const mine = entered[g.slug] || [], left = hacks.filter(h => !mine.some(e => e.slug === h.slug));
+  if (!mine.length && !left.length) return '';
+  return `<div class="hkin"><h4>${icon('party')}Hackathons</h4>${mine.map(e => `<p><a href="/hackathon/${esc(e.slug)}">${esc(e.title)}</a>: ${e.status === 'approved' ? 'entered' : 'waiting for approval'}</p>`).join('')}${mine.length && g.kind === 'hosted' ? '<p class="muted small">To update your entry, upload a new build with your AI or the CLI. The hackathon always plays your newest upload, no review needed.</p>' : ''}
+${left.length && !g.live ? `<p class="muted small">Enter it here instead of publishing: it plays from the hackathon and stays off the main site until after voting.</p>` : ''}${left.length ? `<div class="acts"><select data-hk-for="${esc(g.slug)}" aria-label="Hackathon">${left.map(h => `<option value="${esc(h.slug)}">${esc(h.title)}</option>`).join('')}</select><button class="btn small" type="button" data-hk-enter="${esc(g.slug)}">Enter hackathon</button></div>` : ''}</div>`;
+}
+
+function pane(g, studios, plays, m, hacks = [], entered = {}) {
   const [label, cls] = STATUS[g.status] || STATUS.draft;
   const studio = studios.find(s => s.slug === g.studio);
   const next = g.status === 'live'
@@ -82,7 +90,7 @@ function pane(g, studios, plays, m) {
 <h2>${esc(g.title)}</h2>
 <p class="by">${studio ? `${studio.logo ? `<img src="${esc(sizedSrc(studio.logo, 64))}" alt="" width="18" height="18">` : ''}<a href="/studio/${esc(studio.slug)}">${esc(studio.name)}</a>` : esc(g.developer || '')}</p>
 <div class="stats"><div><small>Plays, 30 days</small><b>${compact(plays)}</b></div><div><small>Kind</small><b>${g.kind === 'linked' ? 'Linked' : 'Uploaded'}</b></div><div><small>${g.kind === 'hosted' ? 'Live build' : 'Link'}</small><b title="${esc(g.kind === 'hosted' ? g.version || '' : g.url || '')}">${esc(g.kind === 'hosted' ? g.version || 'None' : (g.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '') || '-')}</b></div></div>
-<div class="next${g.live ? '' : ' todo'}" data-next><h3>${g.live ? 'Next step' : g.status === 'pending' ? 'In review' : 'Finish and publish'}</h3>${next}<p class="msg" role="status"></p></div>
+<div class="next${g.live ? '' : ' todo'}" data-next><h3>${g.live ? 'Next step' : g.status === 'pending' ? 'In review' : 'Finish and publish'}</h3>${next}${hackBlock(g, hacks, entered)}<p class="msg" role="status"></p></div>
 <label class="stsel">Studio<select data-studio-for="${esc(g.slug)}" aria-label="Studio for ${esc(g.title)}"><option value="">None (shows your developer name)</option>${studios.map(st => `<option value="${esc(st.slug)}"${g.studio === st.slug ? ' selected' : ''}>${esc(st.name)}</option>`).join('')}</select></label>
 ${sec('edit', 'wand', 'Edit details', 'Title, description, key art, tags, link and settings', editForm(g))}
 ${sec('clips', 'film', 'Clips', m ? `Short gameplay clips for ads and the game page${m.clipCount ? ` · ${m.clipCount}` : ''}` : 'Short gameplay clips', m ? m.clipsHTML : '')}
@@ -91,7 +99,7 @@ ${sec('ads', 'mega', 'Ads', m ? m.adsLabel : 'The ad loop', m ? m.adsHTML : '')}
 </section>`;
 }
 
-export function devHomePage({ me, site, isAdmin, games, keys, studios, plays, cash, agents, studiosHTML, scripts, jsonld = [] }) {
+export function devHomePage({ me, site, isAdmin, games, keys, studios, plays, cash, agents, studiosHTML, scripts, jsonld = [], hacks = [], entered = {} }) {
   const live = games.filter(g => g.live).length;
   const studioName = slug => studios.find(s => s.slug === slug)?.name;
   const t = 'Your games · RookieGamers';
@@ -135,7 +143,7 @@ ${sheet('studios', 'Your studios', studiosHTML)}
 ${sheet('money', 'Money and payouts', cash.body)}
 ${games.length ? `<div class="filt" role="group" aria-label="Show"><button type="button" data-f="all" class="on" aria-pressed="true">All <i>${games.length}</i></button><button type="button" data-f="live" aria-pressed="false">Live <i>${live}</i></button><button type="button" data-f="off" aria-pressed="false">Not published <i>${games.length - live}</i></button></div>
 <div class="gl"><div class="rows" id="rows">${games.map(g => row(g, studioName(g.studio), plays[g.slug] || 0)).join('')}<p class="none" id="none" hidden>No games match.</p></div>
-<div class="panes">${games.map(g => pane(g, studios, plays[g.slug] || 0, cash.perGame[g.slug])).join('')}</div></div>`
+<div class="panes">${games.map(g => pane(g, studios, plays[g.slug] || 0, cash.perGame[g.slug], hacks, entered)).join('')}</div></div>`
     : `<div class="first"><h2>No games yet</h2><p>Add one with the button above, or connect your AI and ask it to make one.</p><button class="b lime" type="button" data-sheet="add">${icon('upload')}<span>Add a game</span></button> <button class="b out" type="button" data-sheet="keys">${icon('sparkles')}<span>Set up your AI</span></button></div>`}
 </main>
 <footer class="ft"><span>RookieGamers</span>${FOOTER_LINKS.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}</footer>

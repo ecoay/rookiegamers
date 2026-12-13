@@ -6,6 +6,7 @@ import { isDeveloper, myGames, listKeys, siteURL, getStudio, studioView, listStu
 import { mintFor } from './api.js';
 import { devMoneySection } from './money-api.js';
 import { devHomePage } from './dev-page.js';
+import { openHackathons } from './hackathons.js';
 import SDK_DOCS from '../docs/SDK.md';
 import { homePage } from './home.js';
 import { ADMIN_CSS, helpersJS, STUDIO_JS, studiosSection } from './admin.js';
@@ -639,7 +640,11 @@ ${helpersJS('/api/dev')}
 ${STUDIO_JS}
 </script>`;
   const studiosHTML = studiosSection(studios, 'Give your studio a name, icon and bio, list your games on other sites, and pick your team from RookieGamers players. Then pick the studio on each game: game pages show the studio icon and link to its studio page.');
-  return html(devHomePage({ me, site, isAdmin, games, keys, studios, plays, cash, agents, studiosHTML, scripts }));
+  // Hackathons taking entries, and where this developer's games are already entered.
+  const hacks = await openHackathons(DB);
+  const entered = {};
+  if (games.length) for (const r of (await DB.prepare(`SELECT e.game, e.status, h.slug, h.title FROM hackathon_entries e JOIN hackathons h ON h.slug = e.hackathon WHERE e.game IN (${games.map(() => '?').join(',')})`).bind(...games.map(g => g.slug)).all()).results) (entered[r.game] ||= []).push(r);
+  return html(devHomePage({ me, site, isAdmin, games, keys, studios, plays, cash, agents, studiosHTML, scripts, hacks, entered }));
 }
 
 // Just enough Markdown for docs/SDK.md: headings, paragraphs, lists, tables, code.

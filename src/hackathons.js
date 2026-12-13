@@ -219,6 +219,13 @@ export async function openHackathons(DB, t = now()) {
 // plays from the hackathon. The admin can publish it to the main site later (after voting).
 const leaveMainReview = (DB, game) => DB.prepare("UPDATE games SET review = NULL, review_version = NULL, review_note = NULL WHERE slug = ? AND live = 0 AND review = 'pending'").bind(game);
 
+// For the developer API, MCP and CLI: hackathons taking entries, and where the developer's games are entered.
+export async function devHackathons(DB, pid, site = '') {
+  const open = (await openHackathons(DB)).map(h => ({ slug: h.slug, title: h.title, about: h.blurb || '', prize: h.prize || null, entriesClose: h.submit_close || h.vote_close || null, votingCloses: h.vote_close || null, url: `${site}/hackathon/${h.slug}` }));
+  const mine = (await DB.prepare("SELECT e.hackathon, e.game, e.status FROM hackathon_entries e JOIN games g ON g.slug = e.game WHERE g.owner_id = ?").bind(pid).all()).results;
+  return { open, entries: mine.map(e => ({ hackathon: e.hackathon, game: e.game, status: e.status === 'approved' ? 'entered' : 'waiting for approval', shareUrl: e.status === 'approved' ? `${site}/hackathon/${e.hackathon}/e/${e.game}` : null })) };
+}
+
 // /api/hackathons (propose), /api/hackathons/<slug>/vote and /api/hackathons/<slug>/enter.
 export async function hackathonPlayerApi(req, DB, path) {
   const res = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });

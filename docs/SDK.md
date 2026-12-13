@@ -324,6 +324,8 @@ Publishing runs quick checks first: an `index.html` exists, it loads the SDK, it
 
 **Studio rules** ([terms](https://rookiegamers.com/terms#studio-pages)). Your studio's website and outside game links show only once the studio has at least one game live on RookieGamers. Outside links can go only to Steam, Epic Games Store, Xbox, Microsoft Store, PlayStation Store, Nintendo eShop, App Store or Google Play, or to your own studio website after RookieGamers approves it (a new or changed website waits for approval). Links to other game portals or copies of RookieGamers aren't allowed, and a studio page that breaks these rules is taken down.
 
+**Hackathon games.** Don't publish a game made for a hackathon. Create it, upload the build (and cover), then enter it: `enter_hackathon` in the MCP server, `node rg.mjs deploy ./dist --game my-game --hackathon <hackathon>` (or `node rg.mjs enter my-game <hackathon>`), or `POST /api/dev/games/<slug>/hackathon`. Find hackathons with `list_hackathons`, `node rg.mjs hackathons` or `GET /api/dev/hackathons`. The entry stays off the main site and plays from the hackathon page once RookieGamers approves it. To update it, upload a new build: the hackathon always plays your newest upload, with no review. Each approved entry has a vote share link, `rookiegamers.com/hackathon/<hackathon>/e/<slug>`, whose preview shows your game and vote count. RookieGamers can publish entries to the main site after voting.
+
 Ways to publish, all with the same powers:
 
 - **AI agents:** connect Claude Code, Codex, Grok or any MCP client to `https://rookiegamers.com/mcp` with your API key. See `/dev` on the portal for one-line setup.
@@ -351,6 +353,8 @@ All calls take `Authorization: Bearer rgk_...` (make a key at `rookiegamers.com/
 | `GET /api/dev/games/<slug>/builds` | Uploaded builds |
 | `POST /api/dev/games/<slug>/publish` | Make a build live: `{ version }` (latest build if left out). A first game goes to review instead (202, `pending: true`) |
 | `POST /api/dev/games/<slug>/unpublish` | Take the game down |
+| `GET /api/dev/hackathons` | Hackathons taking entries, and where your games are entered (with share links) |
+| `POST /api/dev/games/<slug>/hackathon` | Enter the game in a hackathon: `{ hackathon }`. Hackathon only, never the main site; waits for approval |
 | `POST /api/dev/games/<slug>/server-key` | Make a new server key (shown once) |
 | `GET /api/dev/games/<slug>/stats` | Plays, playtime, returning players, which games sent players, top scores |
 | `PUT /api/dev/games/<slug>/products/<sku>` | Add or change a product: `{ title, blurb, kind, priceCents, adUnlock, adDays, active }` |

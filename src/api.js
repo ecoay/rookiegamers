@@ -369,6 +369,13 @@ export async function apiDev(req, env, DB, url, { admin = false } = {}) {
     if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})\/unpublish$/)) && method === 'POST') return json(await dev.unpublish(DB, pid, m[1], admin));
     if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})\/server-key$/)) && method === 'POST') return json({ key: await dev.rotateServerKey(DB, pid, m[1], admin) });
     if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})\/stats$/)) && method === 'GET') return json(await dev.stats(DB, pid, m[1], admin));
+    // (Loaded on demand: hackathons.js pulls in the page code.)
+    // Hackathons: list the ones taking entries, and enter a game (hackathon only, never the main catalog).
+    if (path === '/hackathons' && method === 'GET' && !admin) return json(await (await import('./hackathons.js')).devHackathons(DB, pid, dev.siteURL(env)));
+    if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})\/hackathon$/)) && method === 'POST' && !admin) {
+      const r = await (await import('./hackathons.js')).enterGame(DB, pid, String((await readJSON(req)).hackathon || ''), { game: m[1] });
+      return json(r.error ? { error: r.error } : { ok: true, status: 'waiting for approval', message: 'Entered. It shows in the hackathon once RookieGamers approves it. It stays off the main site; to update it, upload a new build (the hackathon plays the newest upload). Do not publish it.' }, r.status);
+    }
     // Game studios: a name, logo, website and about text that games are credited to.
     if (path === '/studios' && method === 'GET') return json({ studios: await dev.listStudios(DB, pid, admin) });
     // The studio team: find players by name, then add (or re-role) or remove them.

@@ -215,3 +215,27 @@ test('hackathons: approve a review-queue game for a hackathon only; vote-for-my-
   const sid = String(await newSession(DB, new Request(SITE), B)).match(/rg_sid=([^;]+)/)[1];
   assert.match(await (await go('/hackathon/jam', sid)).text(), /Get votes: share/);
 });
+
+test('hackathons: developers enter with their API key (HTTP and MCP), never publishing', async () => {
+  const { DB, t } = await setup();
+  const SITE = 'https://rg.test', env = { DB, SITE_URL: SITE, ASSETS: { fetch: async () => new Response('', { status: 404 }) } };
+  await DB.prepare('INSERT INTO developers (player_id, name, created_at) VALUES (?, ?, 0)').bind(B, 'Bo').run();
+  const { createKey } = await import('../src/dev.js');
+  const key = await createKey(DB, B, 'ai');
+  const call = (method, path, body) => worker.fetch(new Request(SITE + path, { method, headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }), env, { waitUntil() {} });
+  await DB.prepare("INSERT INTO games (slug, title, kind, developer, owner_id, live, released_at, created_at) VALUES ('raid', 'Raid', 'hosted', 'Bo', ?, 0, ?, ?)").bind(B, t, t).run();
+  await admin(DB, 'POST', '', { slug: 'jam', title: 'Snack Jam', voteOpen: t - 1000, submitClose: t + 86400e3, voteClose: t + 7 * 86400e3, published: true });
+  const list = await (await call('GET', '/api/dev/hackathons')).json();
+  assert.deepEqual(list.open.map(h => h.slug), ['jam']);
+  const r = await call('POST', '/api/dev/games/raid/hackathon', { hackathon: 'jam' });
+  assert.equal(r.status, 200);
+  assert.equal((await DB.prepare("SELECT status FROM hackathon_entries WHERE game = 'raid'").first()).status, 'pending');
+  assert.equal((await DB.prepare("SELECT live FROM games WHERE slug = 'raid'").first()).live, 0);
+  assert.equal((await call('POST', '/api/dev/games/raid/hackathon', { hackathon: 'jam' })).status, 409);
+  // MCP: the same through enter_hackathon.
+  await DB.prepare("INSERT INTO games (slug, title, kind, developer, owner_id, live, released_at, created_at) VALUES ('raid2', 'Raid 2', 'hosted', 'Bo', ?, 0, ?, ?)").bind(B, t, t).run();
+  const rpc = await (await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'enter_hackathon', arguments: { slug: 'raid2', hackathon: 'jam' } } })).json();
+  assert.match(rpc.result.content[0].text, /waiting for approval/);
+  const tools = await (await call('POST', '/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json();
+  assert.ok(tools.result.tools.some(x => x.name === 'list_hackathons'));
+});

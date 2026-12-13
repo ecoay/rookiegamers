@@ -103,7 +103,12 @@ const TOOLS = [
   { name: 'upload_studio_logo', description: 'Upload a studio\'s logo (base64 image, square, up to 5 MB). It shows next to the studio name on game pages.',
     inputSchema: { type: 'object', required: ['slug', 'content', 'contentType'], properties: { slug: str('The studio\'s link name.'), content: str('The image, base64 encoded.'), contentType: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'] } } },
     run: async (a, ctx) => { const b = b64(a.content); return dev.putStudioLogo(ctx.DB, ctx.env, ctx.pid, a.slug, b, a.contentType, b.byteLength); } },
-  { name: 'publish_game', description: 'Run the publishing checks and make a build live at rookiegamers.com/play/<slug>. Linked games skip the build checks. A developer\'s first game goes to the review queue instead (pending: true) and goes live when RookieGamers approves it; later games and updates go live right away.',
+  { name: 'list_hackathons', description: 'List RookieGamers hackathons taking entries (with when entries and voting close), and where your games are entered, with each approved entry\'s vote share link.', inputSchema: { type: 'object', properties: {} },
+    run: async (a, ctx) => (await import('./hackathons.js')).devHackathons(ctx.DB, ctx.pid, ctx.site) },
+  { name: 'enter_hackathon', description: 'Enter one of your games in a hackathon. For a hackathon game, do NOT call publish_game: create_game, upload_files (and upload_cover), then enter_hackathon. The entry stays off the main site and plays from the hackathon page once RookieGamers approves it. To update an entry, upload a new build version; the hackathon always plays the newest upload.',
+    inputSchema: { type: 'object', required: ['slug', 'hackathon'], properties: { slug: SLUG, hackathon: str('The hackathon\'s link name, from list_hackathons.') } },
+    run: async (a, ctx) => { const r = await (await import('./hackathons.js')).enterGame(ctx.DB, ctx.pid, String(a.hackathon || ''), { game: a.slug }); if (r.error) throw new dev.DevError(r.status, r.error); return { ok: true, status: 'waiting for approval', note: 'Stays off the main site. Update it by uploading a new build; do not publish it.' }; } },
+  { name: 'publish_game', description: 'Run the publishing checks and make a build live at rookiegamers.com/play/<slug>. Linked games skip the build checks. A developer\'s first game goes to the review queue instead (pending: true) and goes live when RookieGamers approves it; later games and updates go live right away. Not for hackathon games: use enter_hackathon instead.',
     inputSchema: { type: 'object', properties: { slug: SLUG, version: str('Hosted games: the build to publish. Defaults to the latest upload.') }, required: ['slug'] },
     run: (a, ctx) => dev.publish(ctx.DB, ctx.env, ctx.pid, a.slug, a.version) },
   { name: 'unpublish_game', description: 'Take a game off the portal. Its boards and Hall of Fame are kept.',
@@ -151,6 +156,8 @@ const META = {
   find_players: ['Find players', READ],
   add_studio_member: ['Add a studio team member', WRITE({ idempotentHint: true })],
   remove_studio_member: ['Remove a studio team member', WRITE({ destructiveHint: true, idempotentHint: true })],
+  list_hackathons: ['List hackathons', READ],
+  enter_hackathon: ['Enter a hackathon', WRITE({ idempotentHint: true })],
   publish_game: ['Publish a game', WRITE({ idempotentHint: true, openWorldHint: true })],
   unpublish_game: ['Unpublish a game', WRITE({ destructiveHint: true, idempotentHint: true })],
   list_builds: ['List builds', READ],
@@ -189,7 +196,7 @@ async function handle(msg, ctx) {
       return rpc(msg.id, {
         protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'rookiegamers', title: 'RookieGamers', version: '1.2.0' },
+        serverInfo: { name: 'rookiegamers', title: 'RookieGamers', version: '1.3.0' },
         instructions: INSTRUCTIONS,
       });
     }

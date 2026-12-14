@@ -23,7 +23,7 @@ const SLUG = str('The game\'s slug: lowercase letters, numbers and dashes, like 
 const GAME_FIELDS = {
   title: str('Display name.'),
   blurb: str('One or two sentences for the game card (up to 280 characters).'),
-  tags: { type: 'array', items: { type: 'string' }, description: 'Up to 8 short tags, like "puzzle" or "multiplayer".' },
+  tags: { type: 'array', items: { type: 'string' }, description: 'At least 1 and up to 8 short tags, like "puzzle" or "multiplayer". Required: tags match advertisers to the game and tie its ad revenue to the developer\'s account.' },
   kind: { type: 'string', enum: ['hosted', 'linked'], description: '"hosted": upload static files to the portal. "linked": the game runs on its own site (give url and origins).' },
   url: str('Linked games only: the https URL the portal frames.'),
   origins: { type: 'array', items: { type: 'string' }, description: 'Linked games: every origin the game runs on, like "https://mygame.com".' },
@@ -62,7 +62,7 @@ const TOOLS = [
   { name: 'list_my_games', description: 'List your games, with whether each is live and its current version.', inputSchema: { type: 'object', properties: {} },
     run: (a, ctx) => dev.myGames(ctx.DB, ctx.pid) },
   { name: 'create_game', description: 'Create a new game listing. It stays unpublished until publish_game.',
-    inputSchema: { type: 'object', properties: { slug: SLUG, ...GAME_FIELDS }, required: ['slug', 'title'] },
+    inputSchema: { type: 'object', properties: { slug: SLUG, ...GAME_FIELDS }, required: ['slug', 'title', 'tags'] },
     run: (a, ctx) => dev.createGame(ctx.DB, ctx.pid, a) },
   { name: 'update_game', description: 'Change a game\'s listing fields.',
     inputSchema: { type: 'object', properties: { slug: SLUG, ...GAME_FIELDS }, required: ['slug'] },

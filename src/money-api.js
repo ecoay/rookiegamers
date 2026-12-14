@@ -173,9 +173,17 @@ export async function moneyPage(path, url, env, DB, req) {
     const pid = await sessionPlayer(DB, req);
     if (!pid || !await isDeveloper(DB, pid)) return Response.redirect(`${url.origin}/signin?next=/dev`, 302);
     try {
-      if (path.endsWith('/connect')) return Response.redirect((await money.connectLink(DB, env, siteURL(env), pid)).url, 302);
+      if (path.endsWith('/connect')) {
+        // A new Stripe account needs the developer's country: the welcome page asks for it.
+        const country = url.searchParams.get('country');
+        if (!country && !(await money.payoutStatus(DB, pid)).connected) return Response.redirect(`${url.origin}/dev/welcome#payouts`, 302);
+        return Response.redirect((await money.connectLink(DB, env, siteURL(env), pid, { country })).url, 302);
+      }
       await money.refreshAccount(DB, env, pid);
-    } catch (e) { console.error('stripe connect', e.message); }
+    } catch (e) {
+      console.error('stripe connect', e.message);
+      if (path.endsWith('/connect')) return Response.redirect(`${url.origin}/dev/welcome?err=${encodeURIComponent(e.message)}#payouts`, 302);
+    }
     return Response.redirect(`${url.origin}/dev#money`, 302);
   }
   return null;

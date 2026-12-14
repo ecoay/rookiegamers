@@ -129,7 +129,7 @@
     f.kind.onchange = kind; kind();
     add.onsubmit = async e => {
       e.preventDefault(); say(msg, 'Adding...');
-      const b = { slug: f.slug.value, title: f.title.value, kind: f.kind.value };
+      const b = { slug: f.slug.value, title: f.title.value, kind: f.kind.value, tags: f.tags.value.split(',').map(x => x.trim()).filter(Boolean) };
       if (f.kind.value === 'linked') b.url = f.url.value;
       try { const r = await api('POST', '/games', b); location.hash = 'g=' + r.game.slug; location.reload(); } catch (err) { say(msg, err.message, 1); }
     };

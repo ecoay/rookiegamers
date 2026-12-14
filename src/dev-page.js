@@ -50,7 +50,8 @@ ${f('title', 'Title', g.title, 'required minlength="2" maxlength="40"')}
 <div class="cov"><div class="prev" style="--c:${hex(g.color)}">${img ? `<img src="${esc(sizedSrc(img, 640))}" alt="Key art">` : '<span>No art yet</span>'}</div>
 <div><label class="up">Key art (16:9, you crop it next)<input type="file" name="coverFile" accept="image/png,image/jpeg,image/webp,image/gif,image/avif"></label>
 ${f('cover', 'Or an image link (https), or a file in your build like cover.png', g.cover)}</div></div>
-${f('tags', 'Tags, comma separated (up to 8, like action, puzzle, multiplayer)', (g.tags || []).join(', '))}
+${f('tags', 'Tags, comma separated (at least 1, up to 8, like action, puzzle, multiplayer)', (g.tags || []).join(', '), 'required')}
+<p class="muted small">Tags help match the right advertisers to your game and tie its ad revenue to your account.</p>
 ${g.kind === 'linked' ? f('url', 'Game link', g.url, 'placeholder="https://"') + f('origins', 'Sites allowed to use your key (comma separated)', (g.origins || []).join(', ')) : ''}
 <div class="two">${f('color', 'Card color', hex(g.color), 'type="color"')}
 ${sel('devices', 'Plays on', g.devices || 'both', [['both', 'Phone and computer'], ['desktop', 'Computer'], ['mobile', 'Phone']])}</div>
@@ -114,6 +115,8 @@ ${agents}<p><a href="/docs">The SDK and developer API reference</a></p>`;
 <label>Link name (rookiegamers.com/play/...)<input name="slug" required pattern="[a-z0-9][a-z0-9-]{0,31}" placeholder="lantern-run"></label>
 <label>Where it runs<select name="kind"><option value="linked">At its own link (my site, Vercel, itch...)</option><option value="hosted">Uploaded to RookieGamers (by my AI or the CLI)</option></select></label>
 <label data-url>Game link<input name="url" placeholder="https://"></label>
+<label>Tags, comma separated (at least 1, like puzzle, racing)<input name="tags" required placeholder="puzzle, multiplayer"></label>
+<p class="muted small">Tags help match the right advertisers to your game and tie its ad revenue to your account.</p>
 <div class="acts"><button class="btn" type="submit">Add game</button><span class="msg"></span></div></form>
 <p class="muted small">Or ask your AI: once it's connected (see Developer key and AI setup) it can make, upload and publish games for you.</p>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

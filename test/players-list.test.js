@@ -20,7 +20,7 @@ async function setup() {
   await dev.becomeDeveloper(DB, env, owner);
   await dev.updateGame(DB, null, 'buyyourfriends', { socialAccounts: true }, true);
   await DB.prepare('UPDATE games SET key_hash = ? WHERE slug = ?').bind(await sha256(KEY), 'buyyourfriends').run();
-  await dev.createGame(DB, owner, { slug: 'plain', title: 'Plain', kind: 'linked', url: 'https://plain.example/' });
+  await dev.createGame(DB, owner, { tags: ['test'], slug: 'plain', title: 'Plain', kind: 'linked', url: 'https://plain.example/' });
   await DB.prepare('UPDATE games SET key_hash = ? WHERE slug = ?').bind(await sha256(KEY), 'plain').run();
   const ids = [owner];
   for (const name of ['amy', 'ben', 'cal', 'dee']) ids.push(await createPlayer(DB, { name, email: `${name}@example.com` }));

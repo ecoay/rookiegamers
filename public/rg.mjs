@@ -56,10 +56,12 @@ if (cmd === 'init') {
   const files = JSON.parse((await r.json()).result.content[0].text).files;
   await mkdir(slug, { recursive: true });
   for (const f of files) await writeFile(join(slug, f.path), f.content);
-  console.log(`Made ./${slug}. Open ${slug}/index.html?rg_test=1 to play it in test mode, then:\n  node rg.mjs create ${slug} --title "${flags.title || slug}"\n  node rg.mjs deploy ./${slug} --game ${slug}`);
+  console.log(`Made ./${slug}. Open ${slug}/index.html?rg_test=1 to play it in test mode, then:\n  node rg.mjs create ${slug} --title "${flags.title || slug}" --tags arcade\n  node rg.mjs deploy ./${slug} --game ${slug}`);
 } else if (cmd === 'create') {
-  const slug = args[0] || die('Usage: rg create <slug> --title "My Game"');
-  const body = { slug, title: flags.title || slug, blurb: flags.blurb, kind: flags.linked ? 'linked' : 'hosted', url: flags.url, socialAccounts: onOff(flags['social-accounts']) };
+  const slug = args[0] || die('Usage: rg create <slug> --title "My Game" --tags puzzle,arcade');
+  const tags = String(flags.tags || '').split(',').map(t => t.trim()).filter(Boolean);
+  if (!tags.length) die('Pass --tags with at least one tag, like --tags puzzle,arcade. Tags match advertisers to your game and tie its ad revenue to your account.');
+  const body = { slug, title: flags.title || slug, tags, blurb: flags.blurb, kind: flags.linked ? 'linked' : 'hosted', url: flags.url, socialAccounts: onOff(flags['social-accounts']) };
   const r = await api('POST', '/api/dev/games', body);
   console.log(`Created ${r.game.slug} (${r.game.kind}). ${r.game.kind === 'hosted' ? `Next: node rg.mjs deploy <dir> --game ${slug}` : `Next: node rg.mjs publish ${slug}`}`);
 } else if (cmd === 'deploy') {

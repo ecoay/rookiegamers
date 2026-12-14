@@ -316,7 +316,7 @@ export async function apiPortal(req, env, DB, url) {
   }
 
   if (path === '/api/dev/join' && method === 'POST') {
-    return devCall(async () => { await dev.becomeDeveloper(DB, env, pid, (await readJSON(req)).invite); return { ok: true }; });
+    return devCall(async () => { const b = await readJSON(req); await dev.becomeDeveloper(DB, env, pid, b.invite, { email: b.email }); return { ok: true, next: '/dev/welcome' }; });
   }
   if (path === '/api/dev/keys' && method === 'GET') return json({ keys: await dev.listKeys(DB, pid) });
   if (path === '/api/dev/keys' && method === 'POST') return devCall(async () => ({ key: await dev.createKey(DB, pid, (await readJSON(req)).label) }));

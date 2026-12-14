@@ -339,7 +339,7 @@ All calls take `Authorization: Bearer rgk_...` (make a key at `rookiegamers.com/
 | Method and path | Does |
 | --- | --- |
 | `GET /api/dev/games` | Your games |
-| `POST /api/dev/games` | Create a game: `{ slug, title, kind, blurb, tags, url, origins, devices, multiplayer, scoreLabel, scoreOrder, scoreMode, maxScore, cover, color, studio, socialAccounts }` |
+| `POST /api/dev/games` | Create a game: `{ slug, title, kind, blurb, tags, url, origins, devices, multiplayer, scoreLabel, scoreOrder, scoreMode, maxScore, cover, color, studio, socialAccounts }`. `tags` needs at least one tag (they match advertisers to the game and tie its ad revenue to your account); publishing an untagged game fails until it has one. |
 | `PATCH /api/dev/games/<slug>` | Change any of those fields |
 | `PUT /api/dev/games/<slug>/cover` | Upload cover art (raw PNG, JPEG, WebP, GIF or AVIF body, up to 5 MB). Covers show at 16:9, so 1280 by 720 is ideal |
 | `GET /api/dev/studios` | Your game studios |

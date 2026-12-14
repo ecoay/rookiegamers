@@ -40,7 +40,7 @@ async function setup() {
 test('a developer\'s first game waits for review, then later games go live straight away', async () => {
   const { DB, env, newDev, upload } = await setup();
   const pid = await newDev('ana');
-  await dev.createGame(DB, pid, { slug: 'sky-harvest', title: 'Sky Harvest' });
+  await dev.createGame(DB, pid, { tags: ['test'], slug: 'sky-harvest', title: 'Sky Harvest' });
   await upload(pid, 'sky-harvest', '1.0.0');
 
   const r = await dev.publish(DB, env, pid, 'sky-harvest');
@@ -74,14 +74,14 @@ test('a developer\'s first game waits for review, then later games go live strai
   await upload(pid, 'sky-harvest', '1.0.1');
   assert.equal((await dev.publish(DB, env, pid, 'sky-harvest')).live, true);
   assert.equal((await getGame(DB, 'sky-harvest')).version, '1.0.1');
-  await dev.createGame(DB, pid, { slug: 'moon-mine', title: 'Moon Mine', kind: 'linked', url: 'https://moonmine.example/' });
+  await dev.createGame(DB, pid, { tags: ['test'], slug: 'moon-mine', title: 'Moon Mine', kind: 'linked', url: 'https://moonmine.example/' });
   assert.equal((await dev.publish(DB, env, pid, 'moon-mine')).live, true);
 });
 
 test('failed checks never reach the queue', async () => {
   const { DB, env, newDev, upload } = await setup();
   const pid = await newDev('bo');
-  await dev.createGame(DB, pid, { slug: 'adgame', title: 'Ad Game' });
+  await dev.createGame(DB, pid, { tags: ['test'], slug: 'adgame', title: 'Ad Game' });
   await upload(pid, 'adgame', '1', GOOD + '<script src="https://pagead2.googlesyndication.com/x.js"></script>');
   const r = await dev.publish(DB, env, pid, 'adgame');
   assert.equal(r.live, false);
@@ -92,7 +92,7 @@ test('failed checks never reach the queue', async () => {
 test('rejecting needs a reason, the developer sees it, and publishing again resubmits', async () => {
   const { DB, env, newDev } = await setup();
   const pid = await newDev('cy');
-  await dev.createGame(DB, pid, { slug: 'linky', title: 'Linky', kind: 'linked', url: 'https://linky.example/' });
+  await dev.createGame(DB, pid, { tags: ['test'], slug: 'linky', title: 'Linky', kind: 'linked', url: 'https://linky.example/' });
   const r = await dev.publish(DB, env, pid, 'linky');
   assert.equal(r.pending, true);
   assert.equal((await dev.reviewQueue(DB, env))[0].url, 'https://linky.example/');
@@ -122,11 +122,11 @@ test('developers with live games before the queue, and admin publishes, are trus
   await migrate(DB);
   const d = await DB.prepare('SELECT approved_at FROM developers WHERE player_id = ?').bind(old).first();
   assert.ok(d.approved_at != null);
-  await dev.createGame(DB, old, { slug: 'newer', title: 'Newer', kind: 'linked', url: 'https://newer.example/' });
+  await dev.createGame(DB, old, { tags: ['test'], slug: 'newer', title: 'Newer', kind: 'linked', url: 'https://newer.example/' });
   assert.equal((await dev.publish(DB, env, old, 'newer')).live, true);
 
   const fresh = await newDev('fresh');
-  await dev.createGame(DB, fresh, { slug: 'fresh-one', title: 'Fresh', kind: 'linked', url: 'https://fresh.example/' });
+  await dev.createGame(DB, fresh, { tags: ['test'], slug: 'fresh-one', title: 'Fresh', kind: 'linked', url: 'https://fresh.example/' });
   assert.equal((await dev.publish(DB, env, null, 'fresh-one', undefined, true)).live, true);
   assert.equal(await dev.isTrusted(DB, fresh), true);
 });
@@ -135,7 +135,7 @@ test('admin API: queue, approve, and a 202 for a pending publish', async () => {
   const { DB, env, newDev } = await setup();
   const pid = await newDev('dee');
   const key = await dev.createKey(DB, pid, 'cli');
-  await dev.createGame(DB, pid, { slug: 'dee-game', title: 'Dee Game', kind: 'linked', url: 'https://dee.example/' });
+  await dev.createGame(DB, pid, { tags: ['test'], slug: 'dee-game', title: 'Dee Game', kind: 'linked', url: 'https://dee.example/' });
   const call = (method, path, body, auth) => apiDev(new Request('https://rg.test' + path, { method, headers: { 'content-type': 'application/json', ...(auth ? { authorization: auth } : {}) }, body: body ? JSON.stringify(body) : undefined }), env, DB, new URL('https://rg.test' + path), { admin: path.startsWith('/api/admin') });
 
   const pub = await call('POST', '/api/dev/games/dee-game/publish', {}, `Bearer ${key}`);
@@ -153,7 +153,7 @@ test('admin API: queue, approve, and a 202 for a pending publish', async () => {
 test('the signed preview link plays a waiting build, and nothing else does', async () => {
   const { DB, env, newDev, upload } = await setup();
   const pid = await newDev('eve');
-  await dev.createGame(DB, pid, { slug: 'eve-game', title: 'Eve Game' });
+  await dev.createGame(DB, pid, { tags: ['test'], slug: 'eve-game', title: 'Eve Game' });
   await upload(pid, 'eve-game', '2.0');
   await dev.publish(DB, env, pid, 'eve-game');
   const [item] = await dev.reviewQueue(DB, env);
@@ -242,8 +242,8 @@ test('game studios: developers make their own, credit games, and get a public st
   assert.equal(await img.text(), 'PNGDATA');
 
   // Developers credit only their own games to their own studios; admins can credit any game.
-  await dev.createGame(DB, ana, { slug: 'sky-harvest', title: 'Sky Harvest', kind: 'linked', url: 'https://sky.example/' });
-  await dev.createGame(DB, bo, { slug: 'bo-game', title: 'Bo Game', kind: 'linked', url: 'https://bo.example/' });
+  await dev.createGame(DB, ana, { tags: ['test'], slug: 'sky-harvest', title: 'Sky Harvest', kind: 'linked', url: 'https://sky.example/' });
+  await dev.createGame(DB, bo, { tags: ['test'], slug: 'bo-game', title: 'Bo Game', kind: 'linked', url: 'https://bo.example/' });
   assert.equal((await dev.updateGame(DB, ana, 'sky-harvest', { studio: 'tenacie-games' })).studio, 'tenacie-games');
   await assert.rejects(dev.updateGame(DB, bo, 'bo-game', { studio: 'tenacie-games' }), /another developer/);
   await assert.rejects(dev.updateGame(DB, ana, 'sky-harvest', { studio: 'nope' }), /no studio/);
@@ -369,7 +369,7 @@ test('the admin and developer pages show the studio forms, and their scripts par
   new Script((await import('node:fs')).readFileSync(new URL('../public/crop.js', import.meta.url), 'utf8'));
   new Script((await import('node:fs')).readFileSync(new URL('../public/dev.js', import.meta.url), 'utf8'));
   // /dev: the games list with a panel per game, filters, and the keys/studios/money strip.
-  await dev.createGame(DB, admin.id, { slug: 'list-game', title: 'List Game', kind: 'linked', url: 'https://list.example/' });
+  await dev.createGame(DB, admin.id, { tags: ['test'], slug: 'list-game', title: 'List Game', kind: 'linked', url: 'https://list.example/' });
   const page = await (await worker.fetch(new Request('https://rg.test/dev', { headers: { cookie: admin.cookie } }), env, {})).text();
   assert.match(page, /class="row" data-g="list-game" data-live="0"/);
   assert.match(page, /class="gp" data-g="list-game" hidden/);
@@ -397,7 +397,7 @@ test('staging: a banner on every page, no review wait, and localhost sign-in', a
   assert.doesNotMatch(await api.text(), /Staging/); // JSON is left alone
 
   const pid = await newDev('stagey');
-  await dev.createGame(DB, pid, { slug: 'local-game', title: 'Local Game', kind: 'linked', url: 'http://localhost:5173/' });
+  await dev.createGame(DB, pid, { tags: ['test'], slug: 'local-game', title: 'Local Game', kind: 'linked', url: 'http://localhost:5173/' });
   const r = await dev.publish(DB, env, pid, 'local-game');
   assert.equal(r.live, true); // a first game goes live on staging without review
 
@@ -412,7 +412,7 @@ test('staging: a banner on every page, no review wait, and localhost sign-in', a
   // Without STAGING, production is unchanged.
   delete env.STAGING; delete env.DEV_LOGIN;
   assert.doesNotMatch(await (await worker.fetch(new Request('https://rg.test/'), env, {})).text(), /Staging: test data only/);
-  const g2 = await dev.createGame(DB, pid, { slug: 'local-two', title: 'Local Two', kind: 'linked', url: 'http://localhost:5174/' });
+  const g2 = await dev.createGame(DB, pid, { tags: ['test'], slug: 'local-two', title: 'Local Two', kind: 'linked', url: 'http://localhost:5174/' });
   assert.equal(g2.slug, 'local-two');
   const prod = await worker.fetch(new Request('https://rg.test/sdk/connect?game=local-game&origin=' + encodeURIComponent('http://127.0.0.1:8080')), env, {});
   assert.match(await prod.text(), /Can't sign in here/);
@@ -425,13 +425,13 @@ test('games a developer adds after approval go under their studio and stay on th
   const { DB, env, newDev, upload } = await setup();
   const pid = await newDev('fajar');
   await dev.saveStudio(DB, pid, { slug: 'f7-developer', name: 'F7 Developer' });
-  await dev.createGame(DB, pid, { slug: 'corebreaker', title: 'Corebreaker', studio: 'f7-developer' });
+  await dev.createGame(DB, pid, { tags: ['test'], slug: 'corebreaker', title: 'Corebreaker', studio: 'f7-developer' });
   await upload(pid, 'corebreaker', '1.0.0');
   await dev.publish(DB, env, pid, 'corebreaker');
   await dev.reviewGame(DB, env, 'corebreaker', { status: 'approved' });
 
   // No studio picked: it lands on the studio he was approved under, on the same account.
-  const g = await dev.createGame(DB, pid, { slug: 'tornado', title: 'Tornado' });
+  const g = await dev.createGame(DB, pid, { tags: ['test'], slug: 'tornado', title: 'Tornado' });
   assert.equal(g.studio?.slug ?? g.studio, 'f7-developer');
   assert.equal((await getGame(DB, 'tornado')).owner_id, pid);
   await upload(pid, 'tornado', '1.0.0');
@@ -439,7 +439,7 @@ test('games a developer adds after approval go under their studio and stay on th
   assert.deepEqual((await dev.myGames(DB, pid)).map(x => x.slug).sort(), ['corebreaker', 'tornado']);
 
   // Picking no studio on purpose still works, and the default can be changed after.
-  assert.equal((await getGame(DB, (await dev.createGame(DB, pid, { slug: 'solo', title: 'Solo', studio: null })).slug)).studio, null);
+  assert.equal((await getGame(DB, (await dev.createGame(DB, pid, { tags: ['test'], slug: 'solo', title: 'Solo', studio: null })).slug)).studio, null);
   await dev.updateGame(DB, pid, 'tornado', { studio: null });
   assert.equal((await getGame(DB, 'tornado')).studio, null);
 });
@@ -450,6 +450,6 @@ test('a developer with one studio and no games yet gets it by default; others ge
   await dev.saveStudio(DB, a, { slug: 'one-studio', name: 'One Studio' });
   await dev.saveStudio(DB, b, { slug: 'two-a', name: 'Two A' });
   await dev.saveStudio(DB, b, { slug: 'two-b', name: 'Two B' });
-  assert.equal((await getGame(DB, (await dev.createGame(DB, a, { slug: 'ga', title: 'Ga' })).slug)).studio, 'one-studio');
-  assert.equal((await getGame(DB, (await dev.createGame(DB, b, { slug: 'gb', title: 'Gb' })).slug)).studio, null);
+  assert.equal((await getGame(DB, (await dev.createGame(DB, a, { tags: ['test'], slug: 'ga', title: 'Ga' })).slug)).studio, 'one-studio');
+  assert.equal((await getGame(DB, (await dev.createGame(DB, b, { tags: ['test'], slug: 'gb', title: 'Gb' })).slug)).studio, null);
 });

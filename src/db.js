@@ -177,6 +177,10 @@ const COLUMNS = [
   // page down (data kept).
   'ALTER TABLE studios ADD COLUMN site_ok INTEGER',
   'ALTER TABLE studios ADD COLUMN hidden_at INTEGER',
+  // Developer onboarding (src/dev.js becomeDeveloper). email: a contact address for developers whose
+  // sign-in gave none (welcome and payout emails). welcomed_at: when the welcome email went out.
+  'ALTER TABLE developers ADD COLUMN email TEXT',
+  'ALTER TABLE developers ADD COLUMN welcomed_at INTEGER',
 ];
 
 export async function migrate(DB) {

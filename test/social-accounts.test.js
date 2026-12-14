@@ -23,7 +23,7 @@ async function setup() {
   await dev.becomeDeveloper(DB, env, owner);
   // buyyourfriends is in the seed catalog (socialAccounts on); start it off to test both ways.
   await dev.updateGame(DB, null, 'buyyourfriends', { socialAccounts: false }, true);
-  await dev.createGame(DB, owner, { slug: 'plain', title: 'Plain', kind: 'linked', url: 'https://plain.example/' });
+  await dev.createGame(DB, owner, { tags: ['test'], slug: 'plain', title: 'Plain', kind: 'linked', url: 'https://plain.example/' });
   // A player who signed in by email and linked X and SceneSpot.
   const pid = await attachIdentity(DB, { provider: 'email', subject: 'dana@example.com', email: 'dana@example.com' });
   await attachIdentity(DB, { provider: 'x', subject: '1449001', profile: { name: 'Dana', handle: 'dana', picture: 'https://pbs.example/d.png' }, current: pid });

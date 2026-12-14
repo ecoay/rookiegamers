@@ -247,6 +247,6 @@ test('MCP: cover, studio and logo tools work with a developer key', async () => 
   const s = await call('save_studio', { slug: 'mcp-studio', name: 'MCP Studio', bio: 'Made from an agent.' });
   assert.equal(s.name, 'MCP Studio');
   assert.equal((await call('list_studios', {}))[0].slug, 'mcp-studio');
-  await call('create_game', { slug: 'mcp-game', title: 'MCP Game', kind: 'linked', url: 'https://mcp.example/' });
+  await call('create_game', { tags: ['test'], slug: 'mcp-game', title: 'MCP Game', kind: 'linked', url: 'https://mcp.example/' });
   assert.equal((await call('update_game', { slug: 'mcp-game', studio: 'mcp-studio' })).studio, 'mcp-studio');
 });

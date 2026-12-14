@@ -2,6 +2,8 @@ import { getGame, playableGame, getPlayer, publicPlayer, avatarFor, gameView, mo
 import { sessionPlayer, sessionPlayerRow, providers, safeNext, setCookie } from './auth.js';
 import { getShare, isBot, countShareClick, validVia, referralStats, gemHistory, GEMS, linkGems, VIA_COOKIE, SHARE_COOKIE, VIA_DAYS, REFERRAL_PLAY_MS } from './growth.js';
 import { frontPage, topScores, fame, sealIfDue } from './play.js';
+import { developerEmail, TAGS_MESSAGE } from './dev.js';
+import { payoutStatus, SPLIT, PAYOUT_MIN_CENTS } from './money.js';
 import { isDeveloper, myGames, listKeys, siteURL, getStudio, studioView, listStudios, studioTeam, playerStudios, STUDIO_SLUG_RE, ownHosts, linkAllowed } from './dev.js';
 import { mintFor } from './api.js';
 import { devMoneySection } from './money-api.js';
@@ -621,10 +623,12 @@ node rg.mjs deploy ./my-game --game my-game</code></pre></div></div>`;
   if (!me) return html(layout({ title: 'Publish', desc: PUBLISH_DESC, me, active: '/dev', body: publishIntro(`<a class="btn" href="/signin?next=${encodeURIComponent('/dev' + (invite ? '?invite=' + invite : ''))}">Get your developer key</a><a class="btn ghost" href="/docs">Read the SDK docs</a>`) + agents, canonicalPath: '/dev', jsonld: DEV_JSONLD }));
   const isDev = await isDeveloper(DB, me.id);
   if (!isDev) {
+    // Developers get payout and welcome emails: ask for an address when sign-in didn't give one.
+    const needEmail = !(await DB.prepare('SELECT email FROM players WHERE id = ?').bind(me.id).first())?.email;
     const body = publishIntro(`<a class="btn" href="#join">Get your developer key</a><a class="btn ghost" href="/docs">Read the SDK docs</a>`) + `
 <h2 id="join">Get your developer key</h2><p class="muted">One click makes you a developer, then you can make keys and publish games here. Have a developer invite code? Add it to skip the first-game review.</p>
-<form class="form" id="joinForm"><input name="invite" value="${esc(invite)}" placeholder="Invite code (optional)" aria-label="Invite code (optional)"><button class="btn" type="submit">Become a developer</button><div id="joinMsg"></div></form>${agents}`;
-    return html(layout({ title: 'Publish', desc: PUBLISH_DESC, me, active: '/dev', body, canonicalPath: '/dev', jsonld: DEV_JSONLD, scripts: `<script>document.getElementById('joinForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/dev/join',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({invite:f.get('invite')})});const j=await r.json();if(r.ok)location.href='/dev';else{const m=document.getElementById('joinMsg');m.innerHTML='<div class="note err"></div>';m.firstChild.textContent=j.error}}</script>` }));
+<form class="form" id="joinForm">${needEmail ? '<input name="email" type="email" required placeholder="Your email, for payouts and your welcome guide" aria-label="Your email">' : ''}<input name="invite" value="${esc(invite)}" placeholder="Invite code (optional)" aria-label="Invite code (optional)"><button class="btn" type="submit">Become a developer</button><div id="joinMsg"></div></form>${agents}`;
+    return html(layout({ title: 'Publish', desc: PUBLISH_DESC, me, active: '/dev', body, canonicalPath: '/dev', jsonld: DEV_JSONLD, scripts: `<script>document.getElementById('joinForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/dev/join',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({invite:f.get('invite'),email:f.get('email')||undefined})});const j=await r.json();if(r.ok)location.href=j.next||'/dev';else{const m=document.getElementById('joinMsg');m.innerHTML='<div class="note err"></div>';m.firstChild.textContent=j.error}}</script>` }));
   }
   const [games, keys, studios] = await Promise.all([myGames(DB, me.id), listKeys(DB, me.id), listStudios(DB, me.id)]);
   const cash = await devMoneySection(DB, env, me.id, games);
@@ -649,6 +653,41 @@ ${STUDIO_JS}
 }
 
 // Just enough Markdown for docs/SDK.md: headings, paragraphs, lists, tables, code.
+// Countries a developer can be paid in through Stripe Express (US accounts sell; elsewhere they're
+// recipients). Stripe answers on the welcome page if a country isn't supported.
+const PAYOUT_COUNTRIES = 'US CA GB IE AU NZ DE FR ES IT NL BE AT CH SE NO DK FI PL PT CZ GR HU RO BG HR SI SK EE LV LT LU MT CY LI IS JP KR TW SG HK MY TH ID PH VN IN PK BD LK AE SA IL TR EG MA NG KE GH ZA MX BR AR CL CO PE UY CR DO JM'.split(' ');
+
+// After joining: set up payouts with Stripe, what plays while the game is paired with advertisers,
+// tags, then on to the developer page. The welcome email (src/email.js) links back here.
+async function devWelcome(DB, req, env, url) {
+  const me = await viewer(DB, req);
+  if (!me) return Response.redirect(`${url.origin}/signin?next=/dev/welcome`, 302);
+  if (!await isDeveloper(DB, me.id)) return Response.redirect(`${url.origin}/dev#join`, 302);
+  const [pay, mail] = await Promise.all([payoutStatus(DB, me.id), developerEmail(DB, me.id)]);
+  const err = url.searchParams.get('err');
+  let names = null;
+  try { names = new Intl.DisplayNames(['en'], { type: 'region' }); } catch {}
+  const here = String(req.cf?.country || 'US').toUpperCase();
+  const opts = PAYOUT_COUNTRIES.map(c => [c, names?.of(c) || c]).sort((a, b) => a[1].localeCompare(b[1]))
+    .map(([c, n]) => `<option value="${c}"${c === here ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  const usd = c => '$' + (c / 100).toFixed(0);
+  const payBox = !env.STRIPE_SECRET_KEY ? '<p class="muted">Payout setup opens soon. We\'ll email you when it does, and you can still publish games now.</p>'
+    : pay.ready ? '<p class="note ok">Payouts are on. You\'re all set.</p>'
+    : pay.connected ? '<p>You started your Stripe setup. Finish it to get paid.</p><p><a class="btn" href="/dev/payouts/connect">Finish Stripe setup</a></p>'
+    : `<form class="form" method="get" action="/dev/payouts/connect" style="max-width:420px"><label>Where you live<select name="country">${opts}</select></label><button class="btn" type="submit">Set up payouts with Stripe</button></form>
+<p class="muted small">Stripe asks for your ID and tax details; RookieGamers never sees your bank details. You can also do this later from Money on your developer page.</p>`;
+  const body = `<h1>Welcome, developer</h1>
+<p class="lede">You're in. Three quick things, then add your first game.${mail.welcomed && mail.to ? ` We sent this guide to <b>${esc(mail.to)}</b> too.` : ''}</p>
+${err ? `<div class="note err">${esc(err)}</div>` : ''}
+<div class="panel" id="payouts"><h2>1. Get paid with Stripe</h2>
+<p class="muted">You keep ${SPLIT.store * 100}% of store sales after Stripe's fee and tax, and ${SPLIT.ads * 100}% of ad revenue. Payouts go out on the 1st of each month once you have ${usd(PAYOUT_MIN_CENTS)} cleared.</p>${payBox}</div>
+<div class="panel"><h2>2. Video ads take a moment to pair</h2>
+<p class="muted">If you allow video ads in your game, it takes a little while to pair your game with the right advertisers. Until then, the default ads are clips of other games on RookieGamers (cross-promotion), and your game's clips play in theirs, so you pick up players while paid ads are lined up. Add a gameplay clip to your game to join the rotation.</p></div>
+<div class="panel"><h2>3. Tag every game</h2><p class="muted">${esc(TAGS_MESSAGE.replace(/^Add/, 'Each game needs'))}</p></div>
+<p><a class="btn" href="/dev">Go to your developer page</a><a class="btn ghost" href="/docs">Read the SDK docs</a></p>`;
+  return html(layout({ title: 'Welcome, developer', me, active: '/dev', body, canonicalPath: '/dev/welcome', robots: 'noindex' }));
+}
+
 export function markdown(md) {
   const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|\/[^)\s]*)\)/g, '<a href="$2">$1</a>');
   const slug = s => s.toLowerCase().replace(/<[^>]+>/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -782,6 +821,7 @@ async function route(path, url, env, DB, req) {
   if (path === '/sdk/connect') return connect(DB, req, env, url);
   if (path === '/sdk/link') return linkPage(DB, req, env, url);
   if (path === '/dev') return devPage(DB, req, env, url);
+  if (path === '/dev/welcome') return devWelcome(DB, req, env, url);
   if (path === '/docs') return docs(DB, req, env);
   if (NEW_PAGES[path]) return staticPage(DB, req, env, path);
   return null;

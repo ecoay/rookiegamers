@@ -1,6 +1,8 @@
 import { now, newId, sha256, cleanText, safeJSON, getGame, gameView, publicPlayer } from './db.js';
 import { SLUG_RE, RESERVED } from './catalog.js';
 import { gameStats, topScores } from './play.js';
+import { SPLIT, PAYOUT_MIN_CENTS } from './money.js';
+import { sendEmail, developerWelcome, EMAIL_RE } from './email.js';
 
 // The developer side: invites, API keys, games, builds and publishing. The REST API, the CLI and
 // the MCP server all call these, so an AI agent and a person get exactly the same powers.
@@ -21,22 +23,48 @@ export const isDeveloper = async (DB, pid) => !!(pid && await DB.prepare('SELECT
 
 // Anyone signed in can become a developer; their first game goes to the review queue. A developer
 // invite code is optional: it marks them approved, so their games skip review.
-export async function becomeDeveloper(DB, env, pid, code) {
+// A new developer gets the welcome email (src/email.js): Stripe payouts, the cross-promo ad loop,
+// tags. It goes to their sign-in email, or the contact email they give when joining (developers.email).
+export async function becomeDeveloper(DB, env, pid, code, { email } = {}) {
   code = String(code || '').trim();
+  email = String(email || '').trim().toLowerCase();
+  if (email && !EMAIL_RE.test(email)) fail(400, 'That email address doesn\'t look right.');
   let inv = null;
   if (code) {
     inv = await DB.prepare('SELECT * FROM dev_invites WHERE code = ? AND used_by IS NULL').bind(code).first();
     if (!inv) fail(403, 'That invite code isn\'t valid or was already used. Leave it blank to join anyway: your first game will go to the review queue.');
   }
-  if (!await isDeveloper(DB, pid)) {
+  const created = !await isDeveloper(DB, pid);
+  if (created) {
     const p = await DB.prepare('SELECT name FROM players WHERE id = ?').bind(pid).first();
     await DB.prepare('INSERT OR IGNORE INTO developers (player_id, name, created_at) VALUES (?, ?, ?)').bind(pid, p?.name || 'developer', now()).run();
   }
+  if (email) await DB.prepare('UPDATE developers SET email = ? WHERE player_id = ?').bind(email, pid).run();
   if (inv) {
     await DB.prepare('UPDATE dev_invites SET used_by = ? WHERE code = ?').bind(pid, inv.code).run();
     await trust(DB, pid);
   }
+  if (created || email) await welcomeDeveloper(DB, env, pid).catch(e => console.error('dev welcome', e.message));
   return true;
+}
+
+// Sends the welcome email once (developers.welcomed_at). Without RESEND_API_KEY it's skipped, and
+// tried again the next time the developer joins or gives an email.
+export async function welcomeDeveloper(DB, env, pid) {
+  const d = await DB.prepare('SELECT d.welcomed_at, d.approved_at, d.email AS contact, p.email, p.name FROM developers d JOIN players p ON p.id = d.player_id WHERE d.player_id = ?').bind(pid).first();
+  const to = d?.email || d?.contact;
+  if (!d || d.welcomed_at || !to) return { sent: false, reason: d?.welcomed_at ? 'already sent' : 'no email' };
+  const msg = developerWelcome({ name: d.name || 'developer', site: siteURL(env), approved: !!d.approved_at, storeShare: SPLIT.store * 100, adShare: SPLIT.ads * 100, minimum: `$${PAYOUT_MIN_CENTS / 100}` });
+  const r = await sendEmail(env, { to, ...msg });
+  if (r.sent) await DB.prepare('UPDATE developers SET welcomed_at = ? WHERE player_id = ?').bind(now(), pid).run();
+  return r;
+}
+
+// Where developer emails go (the sign-in email, else the contact email given when joining), and
+// whether the welcome email went out.
+export async function developerEmail(DB, pid) {
+  const d = await DB.prepare('SELECT d.email AS contact, d.welcomed_at, p.email FROM developers d JOIN players p ON p.id = d.player_id WHERE d.player_id = ?').bind(pid).first();
+  return { to: d?.email || d?.contact || null, welcomed: !!d?.welcomed_at };
 }
 
 export async function createInvite(DB, note) {
@@ -82,11 +110,17 @@ async function ownGame(DB, pid, slug, admin) {
   return g;
 }
 
-function cleanGame(b, existing) {
+// Every developer game needs at least one tag: tags match advertisers to the game and tie its ad
+// revenue to the developer's account. Admins can still leave a seeded game untagged.
+export const TAGS_MESSAGE = 'Add at least one tag, like puzzle or racing. Tags help match the right advertisers to your game and tie its ad revenue to your account.';
+const hasTags = g => safeJSON(g?.tags, []).length > 0;
+
+function cleanGame(b, existing, admin = false) {
   const out = {};
   if (b.title !== undefined) { out.title = cleanText(b.title, 40); if (out.title.length < 2) fail(400, 'Give the game a title of at least 2 characters.'); }
   if (b.blurb !== undefined) out.blurb = cleanText(b.blurb, 280);
   if (b.tags !== undefined) out.tags = JSON.stringify([].concat(b.tags).map(t => cleanText(t, 20).toLowerCase()).filter(Boolean).slice(0, 8));
+  if (b.tags !== undefined && out.tags === '[]' && !admin) fail(400, TAGS_MESSAGE);
   if (b.color !== undefined) out.color = /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : null;
   if (b.cover !== undefined) out.cover = /^https:\/\/[^\s"'<>]{1,400}$/.test(b.cover) || /^[A-Za-z0-9._\-/]{1,200}$/.test(b.cover) ? b.cover : null;
   if (b.devices !== undefined) out.devices = ['mobile', 'desktop', 'both'].includes(b.devices) ? b.devices : 'both';
@@ -125,6 +159,7 @@ export async function createGame(DB, pid, b) {
   if (n.n >= MAX_GAMES) fail(400, `Developers can have up to ${MAX_GAMES} games for now.`);
   const kind = b.kind === 'linked' ? 'linked' : 'hosted';
   const f = cleanGame({ title: b.title || slug, ...b, kind });
+  if (!f.tags || f.tags === '[]') fail(400, TAGS_MESSAGE);
   if (b.studio !== undefined) f.studio = await checkStudio(DB, pid, b.studio, false);
   else f.studio = await homeStudio(DB, pid);
   if (kind === 'linked' && !f.origins) f.origins = JSON.stringify([new URL(f.url).origin]);
@@ -136,7 +171,7 @@ export async function createGame(DB, pid, b) {
 
 export async function updateGame(DB, pid, slug, b, admin = false) {
   const g = await ownGame(DB, pid, slug, admin);
-  const f = cleanGame(b, g);
+  const f = cleanGame(b, g, admin);
   if (b.studio !== undefined) f.studio = await checkStudio(DB, pid, b.studio, admin);
   if (admin && b.developer !== undefined) f.developer = cleanText(b.developer, 40);
   if (admin && b.kind !== undefined) f.kind = b.kind === 'linked' ? 'linked' : 'hosted';
@@ -492,6 +527,7 @@ const REVIEW_MESSAGE = 'Your first game is in the review queue. We play every de
 
 export async function publish(DB, env, pid, slug, version, admin = false) {
   const g = await ownGame(DB, pid, slug, admin);
+  if (!admin && !hasTags(g)) fail(400, TAGS_MESSAGE);
   let check = { problems: [], warnings: [] };
   if (g.kind === 'hosted') {
     if (!version) version = (await DB.prepare('SELECT version FROM builds WHERE game = ? ORDER BY created_at DESC LIMIT 1').bind(g.slug).first())?.version;

@@ -589,7 +589,7 @@ export async function connectLink(DB, env, site, pid, { country } = {}) {
     const p = await getPlayer(DB, pid);
     const cc = /^[A-Z]{2}$/.test(String(country || '').toUpperCase()) ? String(country).toUpperCase() : 'US';
     const a = await stripe(env, 'POST', '/v1/accounts', {
-      type: 'express', country: cc, email: p?.email || undefined,
+      type: 'express', country: cc, email: p?.email || d.email || undefined,
       capabilities: { transfers: { requested: true } },
       // Outside the US, developers are paid as recipients: they get transfers but don't sell on Stripe.
       tos_acceptance: cc === 'US' ? undefined : { service_agreement: 'recipient' },

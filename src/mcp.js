@@ -31,7 +31,7 @@ const GAME_FIELDS = {
   multiplayer: { type: 'boolean' },
   color: str('Accent color as #rrggbb.'),
   cover: str('Cover image: an https URL, or a path inside the hosted build like "cover.png".'),
-  studio: str('Slug of one of your studios (see list_studios) to credit the game to, or empty to show only your developer name.'),
+  studio: str('Slug of one of your studios (see list_studios) to credit the game to, or empty to show only your developer name. Left out on create_game, the game goes under the studio of your latest game (or your only studio).'),
   scoreLabel: str('What the score is called on boards, like "Points" or "Seconds".'),
   scoreOrder: { type: 'string', enum: ['desc', 'asc'], description: '"desc": higher is better (default). "asc": lower is better, like a race time.' },
   scoreMode: { type: 'string', enum: ['best', 'sum'], description: '"best": keep each player\'s best (default). "sum": add up points; only the game\'s server can report.' },

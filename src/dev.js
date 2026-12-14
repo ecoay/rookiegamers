@@ -126,6 +126,7 @@ export async function createGame(DB, pid, b) {
   const kind = b.kind === 'linked' ? 'linked' : 'hosted';
   const f = cleanGame({ title: b.title || slug, ...b, kind });
   if (b.studio !== undefined) f.studio = await checkStudio(DB, pid, b.studio, false);
+  else f.studio = await homeStudio(DB, pid);
   if (kind === 'linked' && !f.origins) f.origins = JSON.stringify([new URL(f.url).origin]);
   const dev = await DB.prepare('SELECT name FROM developers WHERE player_id = ?').bind(pid).first();
   const cols = { slug, kind, developer: dev?.name || 'developer', owner_id: pid, live: 0, released_at: now(), created_at: now(), ...f };
@@ -392,6 +393,17 @@ export async function searchPlayers(DB, q) {
   if (q.length < 2) return [];
   const like = q.replace(/[\\%_]/g, c => '\\' + c) + '%';
   return (await DB.prepare("SELECT * FROM players WHERE name LIKE ? ESCAPE '\\' ORDER BY xp DESC LIMIT 8").bind(like).all()).results.map(publicPlayer);
+}
+
+// The studio a developer's new game goes under when they don't pick one: the studio of their
+// latest game that has one of their own studios, else their only studio. So once a developer is
+// approved under a studio, everything they add later lands on that studio's page too.
+export async function homeStudio(DB, pid) {
+  const last = await DB.prepare(`SELECT g.studio FROM games g JOIN studios s ON s.slug = g.studio AND s.owner_id = g.owner_id
+    WHERE g.owner_id = ? ORDER BY g.created_at DESC LIMIT 1`).bind(pid).first();
+  if (last) return last.studio;
+  const own = (await DB.prepare('SELECT slug FROM studios WHERE owner_id = ? LIMIT 2').bind(pid).all()).results;
+  return own.length === 1 ? own[0].slug : null;
 }
 
 // Credit a game to a studio. Developers can pick their own studios; admins any.

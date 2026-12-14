@@ -420,3 +420,36 @@ test('staging: a banner on every page, no review wait, and localhost sign-in', a
   assert.match(prodPlay, /id="game"/);
   assert.doesNotMatch(prodPlay, /loopback-network/);
 });
+
+test('games a developer adds after approval go under their studio and stay on their account', async () => {
+  const { DB, env, newDev, upload } = await setup();
+  const pid = await newDev('fajar');
+  await dev.saveStudio(DB, pid, { slug: 'f7-developer', name: 'F7 Developer' });
+  await dev.createGame(DB, pid, { slug: 'corebreaker', title: 'Corebreaker', studio: 'f7-developer' });
+  await upload(pid, 'corebreaker', '1.0.0');
+  await dev.publish(DB, env, pid, 'corebreaker');
+  await dev.reviewGame(DB, env, 'corebreaker', { status: 'approved' });
+
+  // No studio picked: it lands on the studio he was approved under, on the same account.
+  const g = await dev.createGame(DB, pid, { slug: 'tornado', title: 'Tornado' });
+  assert.equal(g.studio?.slug ?? g.studio, 'f7-developer');
+  assert.equal((await getGame(DB, 'tornado')).owner_id, pid);
+  await upload(pid, 'tornado', '1.0.0');
+  assert.equal((await dev.publish(DB, env, pid, 'tornado')).live, true);
+  assert.deepEqual((await dev.myGames(DB, pid)).map(x => x.slug).sort(), ['corebreaker', 'tornado']);
+
+  // Picking no studio on purpose still works, and the default can be changed after.
+  assert.equal((await getGame(DB, (await dev.createGame(DB, pid, { slug: 'solo', title: 'Solo', studio: null })).slug)).studio, null);
+  await dev.updateGame(DB, pid, 'tornado', { studio: null });
+  assert.equal((await getGame(DB, 'tornado')).studio, null);
+});
+
+test('a developer with one studio and no games yet gets it by default; others get none', async () => {
+  const { DB, newDev } = await setup();
+  const a = await newDev('one'), b = await newDev('two');
+  await dev.saveStudio(DB, a, { slug: 'one-studio', name: 'One Studio' });
+  await dev.saveStudio(DB, b, { slug: 'two-a', name: 'Two A' });
+  await dev.saveStudio(DB, b, { slug: 'two-b', name: 'Two B' });
+  assert.equal((await getGame(DB, (await dev.createGame(DB, a, { slug: 'ga', title: 'Ga' })).slug)).studio, 'one-studio');
+  assert.equal((await getGame(DB, (await dev.createGame(DB, b, { slug: 'gb', title: 'Gb' })).slug)).studio, null);
+});

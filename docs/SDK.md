@@ -355,6 +355,7 @@ All calls take `Authorization: Bearer rgk_...` (make a key at `rookiegamers.com/
 | `POST /api/dev/games/<slug>/unpublish` | Take the game down |
 | `GET /api/dev/hackathons` | Hackathons taking entries, and where your games are entered (with share links) |
 | `POST /api/dev/games/<slug>/hackathon` | Enter the game in a hackathon: `{ hackathon }`. Hackathon only, never the main site; waits for approval |
+| `POST /api/dev/games/<slug>/hackathon/withdraw` | Take the game back out of a hackathon: `{ hackathon }`. Its votes are deleted; the game is unchanged |
 | `POST /api/dev/games/<slug>/server-key` | Make a new server key (shown once) |
 | `GET /api/dev/games/<slug>/stats` | Plays, playtime, returning players, which games sent players, top scores |
 | `PUT /api/dev/games/<slug>/products/<sku>` | Add or change a product: `{ title, blurb, kind, priceCents, adUnlock, adDays, active }` |

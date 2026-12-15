@@ -204,6 +204,7 @@ async function adminRoute(DB, method, [slug, sub, id], b, url) {
     await DB.batch([DB.prepare("INSERT INTO hackathon_entries (hackathon, game, added_at, status, submitted_by) VALUES (?, ?, ?, 'approved', ?) ON CONFLICT (hackathon, game) DO UPDATE SET status = 'approved'").bind(slug, g.slug, now(), g.owner_id || null), leaveMainReview(DB, g.slug)]);
     return { ok: true };
   }
+  if (sub === 'entries' && id && method === 'DELETE') { await removeEntry(DB, slug, id); return { ok: true }; }
   if (sub === 'judges' && method === 'POST') {
     const pid = String(b.player || '');
     if (!await DB.prepare('SELECT 1 FROM players WHERE id = ?').bind(pid).first()) return { status: 404, error: 'Unknown player.' };
@@ -302,10 +303,21 @@ export async function devHackathons(DB, pid, site = '') {
   return { open, entries: mine.map(e => ({ hackathon: e.hackathon, game: e.game, status: e.status === 'approved' ? 'entered' : 'waiting for approval', shareUrl: e.status === 'approved' ? `${site}/hackathon/${e.hackathon}/e/${e.game}` : null })) };
 }
 
-// /api/hackathons (propose), /api/hackathons/<slug>/vote and /api/hackathons/<slug>/enter.
+// A developer takes their game back out of a hackathon (wrong game, not ready). Its votes go too;
+// the game itself stays as it was (an unpublished draft stays a draft).
+export async function withdrawEntry(DB, pid, slug, b) {
+  const g = await DB.prepare('SELECT slug, owner_id FROM games WHERE slug = ?').bind(String(b.game || '')).first();
+  if (!g || g.owner_id !== pid) return { status: 403, error: 'You can only withdraw your own games.' };
+  if (!await DB.prepare('SELECT 1 FROM hackathon_entries WHERE hackathon = ? AND game = ?').bind(slug, g.slug).first()) return { status: 404, error: 'That game isn\'t entered in this hackathon.' };
+  await removeEntry(DB, slug, g.slug);
+  return { status: 200, ok: true };
+}
+const removeEntry = (DB, slug, game) => DB.batch(['hackathon_votes', 'hackathon_entries'].map(t => DB.prepare(`DELETE FROM ${t} WHERE hackathon = ? AND game = ?`).bind(slug, game)));
+
+// /api/hackathons (propose), /api/hackathons/<slug>/vote, /enter and /withdraw.
 export async function hackathonPlayerApi(req, DB, path) {
   const res = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
-  const m = path.match(/^\/api\/hackathons(?:\/([a-z0-9-]{1,32})\/(vote|enter))?$/);
+  const m = path.match(/^\/api\/hackathons(?:\/([a-z0-9-]{1,32})\/(vote|enter|withdraw))?$/);
   if (!m) return res({ error: 'Not found.' }, 404);
   if (req.method !== 'POST') return res({ error: 'Not allowed.' }, 405);
   // Browsers only send JSON cross-site after a CORS preflight we never grant, so this blocks CSRF.
@@ -313,7 +325,7 @@ export async function hackathonPlayerApi(req, DB, path) {
   const pid = await sessionPlayer(DB, req);
   if (!pid) return res({ error: 'Sign in first.', signin: true }, 401);
   const body = await req.json().catch(() => ({}));
-  const { status, ...r } = !m[1] ? await proposeHackathon(DB, pid, body) : m[2] === 'vote' ? await castVote(DB, pid, m[1], body) : await enterGame(DB, pid, m[1], body);
+  const { status, ...r } = !m[1] ? await proposeHackathon(DB, pid, body) : m[2] === 'vote' ? await castVote(DB, pid, m[1], body) : m[2] === 'withdraw' ? await withdrawEntry(DB, pid, m[1], body) : await enterGame(DB, pid, m[1], body);
   return res(r, status);
 }
 
@@ -341,7 +353,7 @@ ${isNew ? '' : `<div class="team gf"><h3>Judges (test players)</h3><p class="mut
 ${jury.length ? jury.map(j => `<div class="mem"><img src="${esc(j.avatar)}" alt=""><a href="/u/${esc(j.id)}" target="_blank">${esc(j.name)}</a><button class="btn ghost small" type="button" data-out="${esc(j.id)}">Remove</button></div>`).join('') : '<p class="muted">No judges yet.</p>'}
 <div class="acts"><input data-q placeholder="Find a player by name, or paste their profile link" aria-label="Find a player"></div><div class="found acts"></div><span class="tmsg"></span>
 <h3>Entries: publish or take down</h3><p class="muted">Publish puts a game on RookieGamers for good (like the winners). Take down makes it unpublished again.${h.keep_open ? '' : ' Unpublished entries stop being playable when voting closes.'}</p>
-${t.entries.length ? t.entries.map(g => `<div class="mem" data-entry="${esc(g.slug)}"><a href="/play/${esc(g.slug)}" target="_blank">${esc(g.title)}</a><span class="st ${g.live ? 'st-live' : ''}">${g.live ? 'Published' : 'Not published'}</span><span class="muted small">${score(g.slug)}</span>${g.live ? '<button class="btn ghost small" type="button" data-entry-act="unpublish">Take down</button>' : '<button class="btn small" type="button" data-entry-act="publish">Publish</button>'}<span class="emsg small"></span></div>`).join('') : '<p class="muted">No entries yet.</p>'}
+${t.entries.length ? t.entries.map(g => `<div class="mem" data-entry="${esc(g.slug)}"><a href="/play/${esc(g.slug)}" target="_blank">${esc(g.title)}</a><span class="st ${g.live ? 'st-live' : ''}">${g.live ? 'Published' : 'Not published'}</span><span class="muted small">${score(g.slug)}</span>${g.live ? '<button class="btn ghost small" type="button" data-entry-act="unpublish">Take down</button>' : '<button class="btn small" type="button" data-entry-act="publish">Publish</button>'}<button class="btn ghost small" type="button" data-entry-act="remove" title="Take it out of this hackathon (its votes go too)">Remove from hackathon</button><span class="emsg small"></span></div>`).join('') : '<p class="muted">No entries yet.</p>'}
 <h3>Votes so far</h3>${tr('judge', 'Judges')}${tr('audience', 'Audience')}
 ${t.notes.length ? `<h3>Comments</h3>${t.notes.map(n => `<p class="small"><b>${esc(n.name)}</b> on ${esc(title[n.game] || n.game)} (${n.stars}★): ${esc(n.note)}</p>`).join('')}` : ''}</div>`}
 </details>`;
@@ -392,8 +404,8 @@ document.querySelectorAll('.hk-form').forEach(d=>{const slug=d.dataset.hk,f=d.qu
  if(!slug)return;
  f.querySelector('[data-del]').onclick=async()=>{if(!confirm('Delete this hackathon and all its votes?'))return;try{await api('DELETE','/hackathons/'+slug);location.reload()}catch(err){say(msg,err.message,1)}};
  d.querySelectorAll('[data-entry-act]').forEach(b=>b.onclick=async()=>{const row=b.closest('[data-entry]'),m=row.querySelector('.emsg'),act=b.dataset.entryAct;
-  if(act==='unpublish'&&!confirm('Take this game down? It goes back to unpublished.'))return;say(m,'Working...');
-  try{const r=await api('POST','/games/'+row.dataset.entry+'/'+act,{});if(r.live===false&&r.problems&&r.problems.length)say(m,r.problems.join(' '),1);else location.reload()}catch(err){say(m,err.message,1)}});
+  if(act==='unpublish'&&!confirm('Take this game down? It goes back to unpublished.'))return;if(act==='remove'&&!confirm('Remove this game from the hackathon? Its votes are deleted too.'))return;say(m,'Working...');
+  try{if(act==='remove'){await api('DELETE','/hackathons/'+slug+'/entries/'+row.dataset.entry);location.reload();return}const r=await api('POST','/games/'+row.dataset.entry+'/'+act,{});if(r.live===false&&r.problems&&r.problems.length)say(m,r.problems.join(' '),1);else location.reload()}catch(err){say(m,err.message,1)}});
  const tm=d.querySelector('.team'),tmsg=tm.querySelector('.tmsg'),q=tm.querySelector('[data-q]'),found=tm.querySelector('.found');
  tm.querySelectorAll('[data-out]').forEach(b=>b.onclick=async()=>{try{await api('DELETE','/hackathons/'+slug+'/judges/'+b.dataset.out);location.reload()}catch(err){say(tmsg,err.message,1)}});
  let t;q.oninput=()=>{clearTimeout(t);t=setTimeout(async()=>{found.innerHTML='';if(q.value.trim().length<2)return;try{const r=await api('GET','/hackathons/players?q='+encodeURIComponent(q.value.trim()));

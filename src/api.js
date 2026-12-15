@@ -376,6 +376,10 @@ export async function apiDev(req, env, DB, url, { admin = false } = {}) {
       const r = await (await import('./hackathons.js')).enterGame(DB, pid, String((await readJSON(req)).hackathon || ''), { game: m[1] });
       return json(r.error ? { error: r.error } : { ok: true, status: 'waiting for approval', message: 'Entered. It shows in the hackathon once RookieGamers approves it. It stays off the main site; to update it, upload a new build (the hackathon plays the newest upload). Do not publish it.' }, r.status);
     }
+    if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})\/hackathon\/withdraw$/)) && method === 'POST' && !admin) {
+      const r = await (await import('./hackathons.js')).withdrawEntry(DB, pid, String((await readJSON(req)).hackathon || ''), { game: m[1] });
+      return json(r.error ? { error: r.error } : { ok: true }, r.status);
+    }
     // Game studios: a name, logo, website and about text that games are credited to.
     if (path === '/studios' && method === 'GET') return json({ studios: await dev.listStudios(DB, pid, admin) });
     // The studio team: find players by name, then add (or re-role) or remove them.

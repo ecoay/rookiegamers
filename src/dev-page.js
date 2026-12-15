@@ -69,7 +69,7 @@ ${chk('socialAccounts', "Uses players' linked social accounts (ids and handles)"
 function hackBlock(g, hacks, entered) {
   const mine = entered[g.slug] || [], left = hacks.filter(h => !mine.some(e => e.slug === h.slug));
   if (!mine.length && !left.length) return '';
-  return `<div class="hkin"><h4>${icon('party')}Hackathons</h4>${mine.map(e => `<p><a href="/hackathon/${esc(e.slug)}">${esc(e.title)}</a>: ${e.status === 'approved' ? 'entered' : 'waiting for approval'}</p>`).join('')}${mine.length && g.kind === 'hosted' ? '<p class="muted small">To update your entry, upload a new build with your AI or the CLI. The hackathon always plays your newest upload, no review needed.</p>' : ''}
+  return `<div class="hkin"><h4>${icon('party')}Hackathons</h4>${mine.map(e => `<p><a href="/hackathon/${esc(e.slug)}">${esc(e.title)}</a>: ${e.status === 'approved' ? 'entered' : 'waiting for approval'} <button class="btn ghost small" type="button" data-hk-out="${esc(e.slug)}" data-game="${esc(g.slug)}">Withdraw</button></p>`).join('')}${mine.length && g.kind === 'hosted' ? '<p class="muted small">To update your entry, upload a new build with your AI or the CLI. The hackathon always plays your newest upload, no review needed.</p>' : ''}
 ${left.length && !g.live ? `<p class="muted small">Enter it here instead of publishing: it plays from the hackathon and stays off the main site until after voting.</p>` : ''}${left.length ? `<div class="acts"><select data-hk-for="${esc(g.slug)}" aria-label="Hackathon">${left.map(h => `<option value="${esc(h.slug)}">${esc(h.title)}</option>`).join('')}</select><button class="btn small" type="button" data-hk-enter="${esc(g.slug)}">Enter hackathon</button></div>` : ''}</div>`;
 }
 

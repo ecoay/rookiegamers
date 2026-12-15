@@ -87,6 +87,17 @@
     b.disabled = false;
   });
 
+  $$('[data-hk-out]').forEach(b => b.onclick = async () => {
+    if (!confirm('Take this game out of the hackathon? Its votes are deleted. The game itself stays unpublished.')) return;
+    const m = msgOf(b); say(m, 'Withdrawing...');
+    try {
+      const r = await fetch('/api/hackathons/' + b.dataset.hkOut + '/withdraw', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ game: b.dataset.game }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'That did not work.');
+      location.hash = 'g=' + b.dataset.game; location.reload();
+    } catch (err) { say(m, err.message, 1); }
+  });
+
   // Studio per game.
   $$('[data-studio-for]').forEach(sel => sel.onchange = async () => {
     try { await api('PATCH', '/games/' + sel.dataset.studioFor, { studio: sel.value || null }); location.reload(); } catch (err) { alert(err.message); }

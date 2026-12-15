@@ -265,3 +265,22 @@ test('hackathons: playtesters earn gems (capped, never for their own game); entr
   assert.match(page, /Hackathon entry in <a href="\/hackathon\/jam">Snack Jam<\/a>/);
   assert.match(page, /Back to the hackathon/);
 });
+
+test('hackathons: developers withdraw their own entry; admins remove any entry', async () => {
+  const { DB, t } = await setup();
+  const SITE = 'https://rg.test', env = { DB, SITE_URL: SITE, ASSETS: { fetch: async () => new Response('', { status: 404 }) } };
+  const sidOf = async p => String(await newSession(DB, new Request(SITE), p)).match(/rg_sid=([^;]+)/)[1];
+  const sb = await sidOf(B), sa = await sidOf(A);
+  const go = (path, sid, body) => worker.fetch(new Request(SITE + path, { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'rg_sid=' + sid }, body: JSON.stringify(body) }), env, { waitUntil() {} });
+  await DB.prepare("INSERT INTO games (slug, title, kind, url, developer, owner_id, live, released_at, created_at) VALUES ('wrong', 'Wrong', 'linked', 'https://example.com/', 'Bo', ?, 0, ?, ?), ('other', 'Other', 'linked', 'https://example.com/', 'Bo', ?, 0, ?, ?)").bind(B, t, t, B, t, t).run();
+  await admin(DB, 'POST', '', { slug: 'jam', title: 'Jam', voteOpen: t - 1000, submitClose: t + 86400e3, voteClose: t + 7 * 86400e3, published: true });
+  await admin(DB, 'POST', '/jam/entries', { games: ['wrong', 'other'] });
+  await DB.prepare("INSERT INTO hackathon_votes (hackathon, game, player_id, track, stars, note, at) VALUES ('jam', 'wrong', ?, 'audience', 4, '', ?)").bind(A, t).run();
+  assert.equal((await go('/api/hackathons/jam/withdraw', sa, { game: 'wrong' })).status, 403, 'not their game');
+  assert.equal((await go('/api/hackathons/jam/withdraw', sb, { game: 'wrong' })).status, 200);
+  assert.equal(await DB.prepare("SELECT 1 FROM hackathon_entries WHERE game = 'wrong'").first(), null);
+  assert.equal(await DB.prepare("SELECT 1 FROM hackathon_votes WHERE game = 'wrong'").first(), null);
+  assert.equal((await DB.prepare("SELECT live FROM games WHERE slug = 'wrong'").first()).live, 0, 'game unchanged');
+  assert.equal((await admin(DB, 'DELETE', '/jam/entries/other')).status, 200);
+  assert.equal(await DB.prepare("SELECT 1 FROM hackathon_entries WHERE game = 'other'").first(), null);
+});

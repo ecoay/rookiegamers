@@ -166,7 +166,7 @@ Every player has one friends list across all RookieGamers games. Players send an
 | `rg.friends.remove(player)` | `{ ok, state: "none" }`. Also declines or cancels a request |
 | `rg.friends.invite()` | An invite link, same as `rg.invite.link()` |
 
-Each friend has their public profile (`id, name, avatar, frame, level, title`), plus `plays` (whether they have played your game), `lastPlayed`, `gameLevel` (their level in your game), `online` (playing any RookieGamers game in the last 3 minutes) and `playingNow` (in your game right now). `requests` are players waiting for an answer. `player` is a player id or a friend object. A player can have up to 500 friends.
+Each friend has their public profile (`id, name, avatar, frame, level, title`), plus `plays` (whether they have played your game), `lastPlayed`, `gameLevel` (their level in your game), `online` (playing any RookieGamers game in the last 3 minutes), `playingNow` (in your game right now) and `nowPlaying` (`{ slug, title }` of the game they are in, or `null`). `requests` are players waiting for an answer. `player` is a player id or a friend object. A player can have up to 500 friends.
 
 **Use this list, not your own.** Games on RookieGamers don't keep a separate friends list, on the portal or on their own site: the RookieGamers list works the same everywhere the SDK runs (standalone sites sign players in with the RookieGamers popup), so a friend added in one place is there in every game, and invites always reach a real player. If your game already has a friends list, switch its reads and writes to `rg.friends` and `rg.match`, and drop your own table.
 
@@ -210,6 +210,34 @@ rg.match.onInvite(async inv => {
     joinRoom(room);
   } else rg.match.decline(inv);
 });
+```
+
+### Friend discovery and player profiles
+
+A full friend layer for your game, Steam style: suggested friends with the reason for each, player search, the players someone just played a match with, and profiles with hours played. Added in SDK 1.10.0.
+
+| Call | Returns |
+| --- | --- |
+| `rg.friends.suggest({ limit })` | `{ ok, suggestions }`: up to 12 (max 30) players to add, best first. Each has its public profile plus `reasons` (`["2 mutual friends", "Played Hand of Nine with you"]`), `mutual`, `online` and `nowPlaying`. Signed-in players only |
+| `rg.friends.search(q)` | `{ ok, players }`: players whose name starts with `q` (2+ letters), or the player a profile link or id points to, each with `state` |
+| `rg.friends.hide(player)` | `{ ok }`: "Not interested", stop suggesting them |
+| `rg.friends.met(players)` | `{ ok, recorded }`. Call after a match with the RookieGamers ids of the other players. It feeds "Recently played with" and suggestions. Only players who were in your game in the last 6 hours count |
+| `rg.friends.recent({ all })` | `{ ok, players }`: players met in matches of your game (`all: true` for every game), newest first, with `game`, `matches`, `metAt` and `state` |
+| `rg.friends.profile(player)` | `{ ok, player, stats, state, mutual, url }` (below). No argument is the signed-in player |
+| `rg.friends.openProfile(player)` | Opens the player's full profile on rookiegamers.com in a new tab |
+
+`stats` is `{ totalMinutes, recentMinutes, gameCount, friendCount, hallCount, mostPlayed, recent, games, online, nowPlaying, lastSeen }`. Each game in `games` (most played first), `recent` (the last 2 weeks) and `mostPlayed` is `{ slug, title, cover, minutes, recentMinutes, lastPlayed, best, gameLevel }`. Playtime comes from the portal's play tracking, so it counts every RookieGamers game. `state` is the viewer's friend state with that player, and `mutual` is `{ count, players }`.
+
+How suggestions are ranked: friends of friends (+10 per mutual friend, up to 5), players met in a match in the last 60 days (+15, more for repeat matches), regulars of the games the player plays most (+4 to +10 per shared game), and players who joined through the same invite link (+6). Playing your game now, being online and being active this week add a little. Friends, pending requests and hidden players are left out, and players who turned off "Show me in Find players" are only suggested to people they have played a match with.
+
+```js
+// After a match: remember who was at the table.
+await rg.friends.met(opponents.map(o => o.rgId));
+
+// A Friends tab.
+const [{ friends, requests }, { suggestions }, { players: recent }] = await Promise.all([rg.friends.list(), rg.friends.suggest(), rg.friends.recent()]);
+const found = await rg.friends.search('nova');
+const card = await rg.friends.profile(friends[0]); // card.stats.totalMinutes, card.stats.mostPlayed.title
 ```
 
 ### Reviews and comments

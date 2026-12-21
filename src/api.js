@@ -8,6 +8,7 @@ import { deleteAccount } from './account.js';
 import { SHOWN, EARN, iconURI, ownedIcons, claimEarned, buyIcon, equipIcon, pickIcon, canPick } from './icons.js';
 import { listSaves, writeSave } from './saves.js';
 import { listFriends, friendAction, incomingRequests, getGameXp, addGameXp } from './friends.js';
+import * as social from './social.js';
 import { FRAMES, FRAME_EARN, ownedFrames, claimFrames, buyFrame, equipFrame } from './frames.js';
 import { moneyV1, moneyDev } from './money-api.js';
 import * as cm from './community.js';
@@ -196,10 +197,29 @@ export async function apiV1(req, env, DB, url) {
     if (method === 'GET') {
       const friends = await listFriends(DB, pid, g.slug);
       const live = await cm.presence(DB, friends.map(f => f.id), g.slug);
-      return cjson({ friends: friends.map(f => ({ ...f, online: !!live[f.id], playingNow: !!(live[f.id] && live[f.id].playingNow) })), requests: await incomingRequests(DB, pid) });
+      const playing = await social.nowPlaying(DB, friends.map(f => f.id));
+      return cjson({ friends: friends.map(f => ({ ...f, online: !!live[f.id], playingNow: !!(live[f.id] && live[f.id].playingNow), nowPlaying: playing[f.id] || null })), requests: await incomingRequests(DB, pid) });
     }
     const r = await friendAction(DB, pid, String(b.player || ''), String(b.action || 'add'));
     return cjson(r, r.status);
+  }
+
+  // Friend discovery (src/social.js): suggestions, search, players met in matches, hiding a suggestion.
+  if (['/friends/suggest', '/friends/search', '/friends/recent', '/friends/met', '/friends/hide'].includes(path) && (method === 'GET' || method === 'POST')) {
+    const b = method === 'POST' ? await readJSON(req) : {};
+    const g = await getGame(DB, gameArg(method, url, b));
+    if (!g) return cjson({ error: 'Unknown game.' }, 404);
+    const pid = await bearerPlayer(DB, env, req, g.slug);
+    const limit = Number(url.searchParams.get('limit')) || 12;
+    if (path === '/friends/search' && method === 'GET') return cjson({ players: await social.searchPlayers(DB, pid, url.searchParams.get('q'), { limit }) });
+    if (!pid) return cjson({ error: 'Sign in first.', signin: true }, 401);
+    let r;
+    if (path === '/friends/suggest' && method === 'GET') r = { status: 200, suggestions: await social.suggestFriends(DB, pid, { game: g.slug, limit }) };
+    else if (path === '/friends/recent' && method === 'GET') r = { status: 200, players: await social.recentlyPlayedWith(DB, pid, { game: url.searchParams.get('all') ? null : g.slug, limit }) };
+    else if (path === '/friends/met' && method === 'POST') r = await social.recordEncounters(DB, g.slug, pid, b.players);
+    else if (path === '/friends/hide' && method === 'POST') r = await social.hideSuggestion(DB, pid, b.player);
+    else r = { status: 404, error: 'Not found' };
+    return cjson(r, r.status || 200);
   }
 
   // The game's own level for this player (rg.level).
@@ -247,7 +267,15 @@ export async function apiV1(req, env, DB, url) {
     return cjson(r, r.status || 200);
   }
 
+  // A player's public profile. ?profile=1 adds Steam-style stats; with ?game= and the player's
+  // token, also friend state and mutual friends (rg.friends.profile).
   if ((m = path.match(/^\/players\/(p[a-f0-9]{20})$/)) && method === 'GET') {
+    if (url.searchParams.get('profile')) {
+      const slug = url.searchParams.get('game') || '';
+      const viewer = slug && await getGame(DB, slug) ? await bearerPlayer(DB, env, req, slug) : null;
+      const r = await social.profileFor(DB, m[1], viewer);
+      return cjson(r, r.status);
+    }
     const p = await getPlayer(DB, m[1]);
     return p ? cjson({ player: publicPlayer(p) }) : cjson({ error: 'Unknown player.' }, 404);
   }
@@ -348,6 +376,12 @@ export async function apiPortal(req, env, DB, url) {
     const b = await readJSON(req);
     return json(await dev.removeTeamMember(DB, pid, String(b.studio || ''), pid));
   }
+  if (path === '/api/friends/hide' && method === 'POST') {
+    const b = await readJSON(req);
+    const r = await social.hideSuggestion(DB, pid, b.player);
+    return json(r, r.status);
+  }
+  if (path === '/api/friends/search' && method === 'GET') return json({ players: await social.searchPlayers(DB, pid, url.searchParams.get('q')) });
   if (path === '/api/friends' && method === 'POST') {
     const b = await readJSON(req);
     const r = await friendAction(DB, pid, String(b.player || ''), String(b.action || 'add'));

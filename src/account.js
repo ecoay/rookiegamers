@@ -38,6 +38,8 @@ export async function deleteAccount(DB, pid) {
     DB.prepare('DELETE FROM comments WHERE player_id = ? OR parent IN (SELECT id FROM comments WHERE player_id = ?)').bind(pid, pid),
     by('DELETE FROM lfg WHERE player_id = ?'),
     DB.prepare('DELETE FROM match_invites WHERE from_id = ? OR to_id = ?').bind(pid, pid),
+    DB.prepare('DELETE FROM encounters WHERE a = ? OR b = ?').bind(pid, pid),
+    DB.prepare('DELETE FROM friend_hides WHERE player_id = ? OR hidden_id = ?').bind(pid, pid),
     by('UPDATE feedback SET player_id = NULL WHERE player_id = ?'),
   ];
   if (p.email) steps.push(DB.prepare('DELETE FROM login_tokens WHERE email = ?').bind(p.email));

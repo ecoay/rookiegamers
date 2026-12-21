@@ -616,6 +616,55 @@
     if (S.mode === 'test') return ok({ looking: [Object.assign({}, TEST_PLAYER, { note: 'Need one more for 2v2', room: 'test-room' })], online: [TEST_PLAYER], regulars: [], friends: [{ id: 'p_friend', name: 'Test Friend', avatar: null, level: 5, friend: true, online: true, plays: true, playingNow: true }], me: { looking: null, discoverable: true } });
     return call('GET', '/players?game=' + enc(S.game), null, true);
   };
+  // Friend discovery (SDK 1.10). suggest() → { suggestions: [player + reasons ("3 mutual friends",
+  // "Played Hand of Nine with you"), mutual, online, nowPlaying] }: friends of friends, players met in
+  // matches, regulars of the same games. search(q) finds players by name or profile link.
+  friendsApi.suggest = async function (o) {
+    await ready(); o = o || {};
+    if (S.mode === 'test') return ok({ suggestions: [Object.assign({}, TEST_PLAYER, { reasons: ['1 mutual friend', 'Played this game with you'], nowPlaying: null })] });
+    return signedCall('GET', '/friends/suggest?game=' + enc(S.game) + (o.limit ? '&limit=' + (o.limit | 0) : ''), null, 'Sign in to find friends.');
+  };
+  friendsApi.search = async function (q) {
+    await ready();
+    if (S.mode === 'test') return ok({ players: String(q || '').length >= 2 ? [TEST_PLAYER] : [] });
+    return call('GET', '/friends/search?game=' + enc(S.game) + '&q=' + enc(String(q || '')), null, !!S.user);
+  };
+  // "Not interested": stop suggesting this player.
+  friendsApi.hide = async function (player) {
+    if ((await ready(), S.mode) === 'test') return ok({});
+    return signedCall('POST', '/friends/hide', { game: S.game, player: String(player && player.id || player || '') });
+  };
+  // Call after a match with the RookieGamers ids of the other players. Feeds "Recently played with"
+  // and friend suggestions. Only players who were in this game in the last few hours count.
+  friendsApi.met = async function (players) {
+    await ready();
+    const list = (Array.isArray(players) ? players : [players]).map(p => String(p && p.id || p || '')).filter(Boolean);
+    if (S.mode === 'test' || !list.length) return ok({ recorded: list.length });
+    if (!S.user) return bad('Sign in first.', { signin: true });
+    return signedCall('POST', '/friends/met', { game: S.game, players: list });
+  };
+  // Players met in matches, newest first ({ all: true } for every game, not just this one).
+  friendsApi.recent = async function (o) {
+    await ready(); o = o || {};
+    if (S.mode === 'test') return ok({ players: [Object.assign({}, TEST_PLAYER, { game: { slug: S.game, title: 'This game' }, matches: 2, metAt: Date.now() })] });
+    return signedCall('GET', '/friends/recent?game=' + enc(S.game) + (o.all ? '&all=1' : ''), null, 'Sign in first.');
+  };
+  // A player's Steam-style profile: { player, stats: { totalMinutes, recentMinutes, gameCount,
+  // friendCount, mostPlayed, recent, games, online, nowPlaying }, state, mutual, url }.
+  friendsApi.profile = async function (player) {
+    await ready();
+    const id = String(player && player.id || player || (S.user && S.user.id) || '');
+    if (S.mode === 'test') return ok({ player: Object.assign({}, TEST_PLAYER, { id }), stats: { totalMinutes: 754, recentMinutes: 95, gameCount: 3, friendCount: 4, hallCount: 0, mostPlayed: { slug: S.game, title: 'This game', minutes: 600 }, recent: [], games: [], online: true, nowPlaying: null }, state: 'none', mutual: { count: 1, players: [] }, url: '/u/' + id });
+    const r = await call('GET', '/players/' + enc(id) + '?profile=1&game=' + enc(S.game), null, !!S.user);
+    if (r.ok && r.url) r.url = PORTAL + r.url;
+    return r;
+  };
+  // Opens the player's full profile on rookiegamers.com in a new tab.
+  friendsApi.openProfile = function (player) {
+    const id = String(player && player.id || player || (S.user && S.user.id) || '');
+    if (/^p[a-f0-9]{20}$/.test(id) && S.mode !== 'test') window.open(PORTAL + '/u/' + id, '_blank', 'noopener');
+    return !!id;
+  };
   // Post that the player wants a match: { note, room, minutes: 15 | 30 | 60 | 120 }. Shows on Find players.
   friendsApi.lookingForPlayers = async function (o) {
     o = o || {};
@@ -701,7 +750,7 @@
   const feedback = {
     async send(o) {
       await ready(); o = o || {};
-      const context = Object.assign({ sdk: '1.9.0', mode: S.mode, url: location.href.slice(0, 300), ua: navigator.userAgent.slice(0, 300), screen: screen.width + 'x' + screen.height, viewport: innerWidth + 'x' + innerHeight }, o.data && typeof o.data === 'object' ? { data: o.data } : {});
+      const context = Object.assign({ sdk: '1.10.0', mode: S.mode, url: location.href.slice(0, 300), ua: navigator.userAgent.slice(0, 300), screen: screen.width + 'x' + screen.height, viewport: innerWidth + 'x' + innerHeight }, o.data && typeof o.data === 'object' ? { data: o.data } : {});
       if (S.mode === 'test') { log('would send feedback', o); return ok({ id: 'f_test', message: 'Sent to the developer. Thanks!' }); }
       return signedCall('POST', '/feedback', { game: S.game, kind: o.kind || o.type, text: o.message || o.text, context }, 'Sign in to send feedback.');
     },
@@ -716,7 +765,7 @@
     async mine() { if ((await ready(), S.mode) === 'test') return ok({ reports: [] }); return signedCall('GET', '/feedback?game=' + enc(S.game)); },
   };
 
-  window.rg = { version: '1.9.0', portal: PORTAL, staging: STAGING, init, game, user, scores, friends: friendsApi, level, fame, promo, share, data, invite, store: storeApi, guild, ads, audio, wallet, match, reviews, comments, feedback,
+  window.rg = { version: '1.10.0', portal: PORTAL, staging: STAGING, init, game, user, scores, friends: friendsApi, level, fame, promo, share, data, invite, store: storeApi, guild, ads, audio, wallet, match, reviews, comments, feedback,
     get mode() { return S.mode; } };
   if (SCRIPT && SCRIPT.dataset.game) init({ game: SCRIPT.dataset.game });
 })();

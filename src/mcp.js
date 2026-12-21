@@ -3,6 +3,7 @@ import { frontPage, topScores } from './play.js';
 import { getGame, monthKey } from './db.js';
 import { starterFiles } from './template.js';
 import * as money from './money.js';
+import * as community from './community.js';
 import SDK_DOCS from '../docs/SDK.md';
 import { tokenPlayer, resourceMetadataURL } from './oauth.js';
 
@@ -135,6 +136,15 @@ const TOOLS = [
     run: async (a, ctx) => money.requestAds(ctx.DB, await myGame(ctx, a.slug), a) },
   { name: 'game_money', description: 'Store sales, ad revenue, refunds and your share by month for one game, plus ad views and sales in the last 30 days.',
     inputSchema: { type: 'object', properties: { slug: SLUG }, required: ['slug'] }, run: async (a, ctx) => money.gameMoney(ctx.DB, (await myGame(ctx, a.slug)).slug) },
+  { name: 'list_feedback', description: 'Read bug reports, feedback and ideas players sent from your games (the inbox on /dev), newest unread first, with the context the page or the game attached (browser, screen, game version, any data the game passed to rg.feedback.send). Use it to find and fix bugs, then mark them with update_feedback.',
+    inputSchema: { type: 'object', properties: { slug: { ...SLUG, description: 'Only this game. Leave out for all your games.' }, status: { type: 'string', enum: ['open', 'new', 'seen', 'fixed', 'closed'], description: '"open" is new and seen. Leave out for all.' }, kind: { type: 'string', enum: ['bug', 'feedback', 'idea'] } } },
+    run: (a, ctx) => community.inbox(ctx.DB, ctx.pid, { game: a.slug, status: a.status, kind: a.kind }) },
+  { name: 'update_feedback', description: 'Mark a player\'s report seen, fixed or closed, and optionally reply. The player sees the status and your reply next to their report on the game page.',
+    inputSchema: { type: 'object', required: ['id'], properties: { id: str('The report id from list_feedback.'), status: { type: 'string', enum: ['new', 'seen', 'fixed', 'closed'] }, reply: str('A short reply the player sees, like "Fixed in today\'s update, thanks!".') } },
+    run: async (a, ctx) => { const r = await community.updateFeedback(ctx.DB, ctx.pid, a.id, a); if (r.error) throw new dev.DevError(r.status, r.error); return r; } },
+  { name: 'list_reviews', description: 'A game\'s Rookie Score: the Rookie Meter (share of players rating it 7 to 10 out of 10), the average, the award tier, and the newest reviews.',
+    inputSchema: { type: 'object', properties: { slug: SLUG }, required: ['slug'] },
+    run: async (a, ctx) => ({ summary: await community.reviewSummary(ctx.DB, a.slug), reviews: await community.listReviews(ctx.DB, a.slug, { limit: 30 }) }) },
   { name: 'payout_status', description: 'Your balance (ready, clearing, paid) and whether Stripe payouts are set up.', inputSchema: { type: 'object', properties: {} },
     run: async (a, ctx) => ({ ...(await money.payoutStatus(ctx.DB, ctx.pid)), setup: `${ctx.site}/dev/payouts/connect` }) },
 ];
@@ -172,6 +182,9 @@ const META = {
   request_ads: ['Join the ad loop', WRITE({ destructiveHint: true, idempotentHint: true })],
   game_money: ['Show game earnings', READ],
   payout_status: ['Show payout status', READ],
+  list_feedback: ['Read player bug reports and feedback', READ],
+  update_feedback: ['Update a player report', WRITE({ idempotentHint: true })],
+  list_reviews: ['Show a game\'s reviews', READ],
 };
 for (const t of TOOLS) {
   const [title, annotations] = META[t.name] || [];

@@ -235,6 +235,8 @@
       case 'link': return answer(await link(m.data && m.data.provider));
       case 'share': return answer(await share(m.data));
       case 'ad': return answer(await showAd(m.data || {}));
+      // rg.feedback.open(): the page's own report form (public/community.js).
+      case 'feedback': return answer(window.RGFeedback ? await window.RGFeedback.open(m.data || {}) : { ok: false, error: 'Feedback is not available here.' });
       case 'game':
         document.body.dataset.playing = m.data && m.data.event === 'start' ? '1' : '0';
         if (m.data && m.data.event === 'stop') setTimeout(refreshBoards, 1500);

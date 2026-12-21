@@ -124,6 +124,30 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS hackathon_judges (hackathon TEXT NOT NULL, player_id TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (hackathon, player_id))`,
   `CREATE TABLE IF NOT EXISTS hackathon_votes (hackathon TEXT NOT NULL, game TEXT NOT NULL, player_id TEXT NOT NULL, track TEXT NOT NULL,
     stars INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, PRIMARY KEY (hackathon, game, player_id))`,
+  // Community (src/community.js). Reviews: one 1-10 rating per player per game, with optional text.
+  `CREATE TABLE IF NOT EXISTS reviews (game TEXT NOT NULL, player_id TEXT NOT NULL, score INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', reply TEXT,
+    hidden_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (game, player_id))`,
+  `CREATE INDEX IF NOT EXISTS reviews_player ON reviews(player_id)`,
+  // Comments on a game page, one level of replies (parent). hidden_at: the developer or an admin hid it.
+  `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, game TEXT NOT NULL, player_id TEXT NOT NULL, parent TEXT, text TEXT NOT NULL,
+    by_dev INTEGER NOT NULL DEFAULT 0, hidden_at INTEGER, hidden_by TEXT, created_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS comments_game ON comments(game, parent, created_at)`,
+  `CREATE INDEX IF NOT EXISTS comments_player ON comments(player_id, created_at)`,
+  // Bug reports and feedback from players, the developer's inbox. kind bug|feedback|idea, status new|seen|fixed|closed.
+  `CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, game TEXT NOT NULL, player_id TEXT, kind TEXT NOT NULL, text TEXT NOT NULL,
+    context TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'new', reply TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS feedback_game ON feedback(game, status, created_at)`,
+  `CREATE INDEX IF NOT EXISTS feedback_player ON feedback(player_id, game, created_at)`,
+  // Find players: "looking for players" posts on multiplayer games, until a time.
+  `CREATE TABLE IF NOT EXISTS lfg (game TEXT NOT NULL, player_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', room TEXT, until INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (game, player_id))`,
+  `CREATE INDEX IF NOT EXISTS lfg_game ON lfg(game, until)`,
+  // Match invites between friends (rg.match). status open|accepted|declined.
+  `CREATE TABLE IF NOT EXISTS match_invites (id TEXT PRIMARY KEY, game TEXT NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL, room TEXT, text TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS match_invites_to ON match_invites(to_id, status, expires_at)`,
+  `CREATE INDEX IF NOT EXISTS match_invites_from ON match_invites(from_id, game, created_at)`,
+  // Who is in a game right now (Find players, friends online).
+  `CREATE INDEX IF NOT EXISTS plays_live ON plays(game, last_at)`,
   `CREATE TABLE IF NOT EXISTS submits (game TEXT NOT NULL, player_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (game, player_id))`,
 ];
 
@@ -181,6 +205,8 @@ const COLUMNS = [
   // sign-in gave none (welcome and payout emails). welcomed_at: when the welcome email went out.
   'ALTER TABLE developers ADD COLUMN email TEXT',
   'ALTER TABLE developers ADD COLUMN welcomed_at INTEGER',
+  // discoverable: the player shows in Find players on multiplayer games (strangers can see them there). On by default.
+  'ALTER TABLE players ADD COLUMN discoverable INTEGER NOT NULL DEFAULT 1',
 ];
 
 export async function migrate(DB) {

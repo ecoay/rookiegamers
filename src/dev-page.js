@@ -7,6 +7,7 @@ import { coverSrc, sizedSrc } from './db.js';
 import { rail, icon } from './home.js';
 import { canonical, ldJSON, GA4_HEAD } from './seo/site.js';
 import { FOOTER_LINKS } from './seo/copy.js';
+import { FEEDBACK_STATUS } from './community.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hex = c => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '#7c3aed');
@@ -73,7 +74,7 @@ function hackBlock(g, hacks, entered) {
 ${left.length && !g.live ? `<p class="muted small">Enter it here instead of publishing: it plays from the hackathon and stays off the main site until after voting.</p>` : ''}${left.length ? `<div class="acts"><select data-hk-for="${esc(g.slug)}" aria-label="Hackathon">${left.map(h => `<option value="${esc(h.slug)}">${esc(h.title)}</option>`).join('')}</select><button class="btn small" type="button" data-hk-enter="${esc(g.slug)}">Enter hackathon</button></div>` : ''}</div>`;
 }
 
-function pane(g, studios, plays, m, hacks = [], entered = {}) {
+function pane(g, studios, plays, m, hacks = [], entered = {}, rating = null, reports = 0) {
   const [label, cls] = STATUS[g.status] || STATUS.draft;
   const studio = studios.find(s => s.slug === g.studio);
   const next = g.status === 'live'
@@ -90,7 +91,7 @@ function pane(g, studios, plays, m, hacks = [], entered = {}) {
 <label class="cvup">${icon('upload', 'sm')}${coverSrc(g) ? 'Change art' : 'Add art'}<input type="file" data-cover="${esc(g.slug)}" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" aria-label="Upload key art for ${esc(g.title)}"></label></div>
 <h2>${esc(g.title)}</h2>
 <p class="by">${studio ? `${studio.logo ? `<img src="${esc(sizedSrc(studio.logo, 64))}" alt="" width="18" height="18">` : ''}<a href="/studio/${esc(studio.slug)}">${esc(studio.name)}</a>` : esc(g.developer || '')}</p>
-<div class="stats"><div><small>Plays, 30 days</small><b>${compact(plays)}</b></div><div><small>Kind</small><b>${g.kind === 'linked' ? 'Linked' : 'Uploaded'}</b></div><div><small>${g.kind === 'hosted' ? 'Live build' : 'Link'}</small><b title="${esc(g.kind === 'hosted' ? g.version || '' : g.url || '')}">${esc(g.kind === 'hosted' ? g.version || 'None' : (g.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '') || '-')}</b></div></div>
+<div class="stats"><div><small>Plays, 30 days</small><b>${compact(plays)}</b></div><div><small>Rookie Meter</small><b title="${rating && rating.count ? `${rating.average}/10 average from ${rating.count} ratings` : 'No ratings yet'}">${rating && rating.count ? `${rating.meter}% · ${rating.count}` : '-'}</b></div><div><small>Open reports</small><b><a href="#inbox=${esc(g.slug)}">${reports}</a></b></div><div><small>Kind</small><b>${g.kind === 'linked' ? 'Linked' : 'Uploaded'}</b></div><div><small>${g.kind === 'hosted' ? 'Live build' : 'Link'}</small><b title="${esc(g.kind === 'hosted' ? g.version || '' : g.url || '')}">${esc(g.kind === 'hosted' ? g.version || 'None' : (g.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '') || '-')}</b></div></div>
 <div class="next${g.live ? '' : ' todo'}" data-next><h3>${g.live ? 'Next step' : g.status === 'pending' ? 'In review' : 'Finish and publish'}</h3>${next}${hackBlock(g, hacks, entered)}<p class="msg" role="status"></p></div>
 <label class="stsel">Studio<select data-studio-for="${esc(g.slug)}" aria-label="Studio for ${esc(g.title)}"><option value="">None (shows your developer name)</option>${studios.map(st => `<option value="${esc(st.slug)}"${g.studio === st.slug ? ' selected' : ''}>${esc(st.name)}</option>`).join('')}</select></label>
 ${sec('edit', 'wand', 'Edit details', 'Title, description, key art, tags, link and settings', editForm(g))}
@@ -100,7 +101,24 @@ ${sec('ads', 'mega', 'Ads', m ? m.adsLabel : 'The ad loop', m ? m.adsHTML : '')}
 </section>`;
 }
 
-export function devHomePage({ me, site, isAdmin, games, keys, studios, plays, cash, agents, studiosHTML, scripts, jsonld = [], hacks = [], entered = {} }) {
+// The inbox: bug reports, feedback and ideas players sent from the game page or rg.feedback.send.
+// public/dev.js filters it and saves each report's status and reply (POST /api/dev/inbox/<id>).
+const KIND = { bug: 'Bug', feedback: 'Feedback', idea: 'Idea' };
+function inboxBody(box, games) {
+  const item = f => `<li class="fbi" data-fb="${esc(f.id)}" data-game="${esc(f.game)}" data-kind="${esc(f.kind)}" data-status="${esc(f.status)}">
+<div class="fbh"><span class="chip ${f.kind === 'bug' ? 'off' : f.kind === 'idea' ? 'live' : 'wait'}">${KIND[f.kind] || esc(f.kind)}</span><b>${esc(f.gameTitle)}</b>${f.player ? `<a href="/u/${esc(f.player.id)}" target="_blank" rel="noopener">${esc(f.player.name)}</a>` : '<span class="muted">Deleted player</span>'}<small>${new Date(f.at).toISOString().slice(0, 16).replace('T', ' ')} UTC</small>${f.status === 'new' ? '<i class="newdot" title="New"></i>' : ''}</div>
+<p class="fbt">${esc(f.text)}</p>
+${Object.keys(f.context || {}).length ? `<details><summary>Details from the player's browser${f.context.data ? ' and the game' : ''}</summary><pre>${esc(JSON.stringify(f.context, null, 2))}</pre></details>` : ''}
+<div class="fbf"><select aria-label="Status">${FEEDBACK_STATUS.map(st => `<option value="${st}"${st === f.status ? ' selected' : ''}>${st[0].toUpperCase() + st.slice(1)}</option>`).join('')}</select>
+<input placeholder="Reply the player sees (optional)" maxlength="2000" value="${esc(f.reply || '')}" aria-label="Reply"><button class="btn small" type="button" data-fb-save>Save</button><span class="msg" role="status"></span></div></li>`;
+  return `<p class="muted">Bug reports and feedback players send from your game pages (the Report a bug button) or from your game with <code>rg.feedback.send()</code>. Your AI can read them too with the MCP tool <code>list_feedback</code>.</p>
+${box.items.length ? `<div class="fbfilt"><select id="fbGame" aria-label="Game"><option value="">All games</option>${games.map(g => `<option value="${esc(g.slug)}">${esc(g.title)}</option>`).join('')}</select>
+<select id="fbKind" aria-label="Kind"><option value="">Bugs, feedback and ideas</option><option value="bug">Bugs</option><option value="feedback">Feedback</option><option value="idea">Ideas</option></select>
+<select id="fbStatus" aria-label="Status"><option value="open">Open (new and seen)</option><option value="">Everything</option><option value="fixed">Fixed</option><option value="closed">Closed</option></select></div>
+<ul class="fbl" id="fbList">${box.items.map(item).join('')}</ul><p class="muted" id="fbNone" hidden>Nothing here.</p>` : '<p class="muted">No reports yet.</p>'}`;
+}
+
+export function devHomePage({ me, site, isAdmin, games, keys, studios, plays, cash, agents, studiosHTML, scripts, jsonld = [], hacks = [], entered = {}, inbox = { new: 0, open: 0, items: [] }, ratings = {} }) {
   const live = games.filter(g => g.live).length;
   const studioName = slug => studios.find(s => s.slug === slug)?.name;
   const t = 'Your games · RookieGamers';
@@ -138,15 +156,17 @@ ${rail(me, '/dev')}
 <button type="button" data-sheet="keys" aria-expanded="false">${icon('key')}Developer key and AI setup</button>
 <button type="button" data-sheet="studios" aria-expanded="false">${icon('home')}Your studios · ${studios.length}</button>
 <button type="button" data-sheet="money" aria-expanded="false">${icon('coin')}Money and payouts</button>
+<button type="button" data-sheet="inbox" aria-expanded="false">${icon('mega')}Player reports${inbox.new ? ` · <b class="newn">${inbox.new} new</b>` : ''}</button>
 ${isAdmin ? `<a href="/admin">${icon('shield')}Admin</a>` : ''}
 </nav>
 ${sheet('add', 'Add a game', addBody)}
 ${sheet('keys', 'Developer key and AI setup', keysBody)}
 ${sheet('studios', 'Your studios', studiosHTML)}
 ${sheet('money', 'Money and payouts', cash.body)}
+${sheet('inbox', 'Player reports', inboxBody(inbox, games))}
 ${games.length ? `<div class="filt" role="group" aria-label="Show"><button type="button" data-f="all" class="on" aria-pressed="true">All <i>${games.length}</i></button><button type="button" data-f="live" aria-pressed="false">Live <i>${live}</i></button><button type="button" data-f="off" aria-pressed="false">Not published <i>${games.length - live}</i></button></div>
 <div class="gl"><div class="rows" id="rows">${games.map(g => row(g, studioName(g.studio), plays[g.slug] || 0)).join('')}<p class="none" id="none" hidden>No games match.</p></div>
-<div class="panes">${games.map(g => pane(g, studios, plays[g.slug] || 0, cash.perGame[g.slug], hacks, entered)).join('')}</div></div>`
+<div class="panes">${games.map(g => pane(g, studios, plays[g.slug] || 0, cash.perGame[g.slug], hacks, entered, ratings[g.slug], inbox.items.filter(f => f.game === g.slug && (f.status === 'new' || f.status === 'seen')).length)).join('')}</div></div>`
     : `<div class="first"><h2>No games yet</h2><p>Add one with the button above, or connect your AI and ask it to make one.</p><button class="b lime" type="button" data-sheet="add">${icon('upload')}<span>Add a game</span></button> <button class="b out" type="button" data-sheet="keys">${icon('sparkles')}<span>Set up your AI</span></button></div>`}
 </main>
 <footer class="ft"><span>RookieGamers</span>${FOOTER_LINKS.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}</footer>

@@ -44,7 +44,7 @@ export const llmsGameLines = games => games.map(g => `- [${oneLine(g.title)}](${
 export const llmsFullGameLines = games => games.map(g => `- ${oneLine(g.title)} (${APEX}/play/${g.slug}), by ${oneLine(g.developer)}: ${blurbOf(g)}`).join('\n');
 
 // /play/<slug>: the VideoGame is the mainEntity of a WebPage, with the BreadcrumbList on the WebPage.
-export function playJSONLD(env, g, description, studio = null) {
+export function playJSONLD(env, g, description, studio = null, rating = null) {
   const page = `${APEX}/play/${g.slug}`;
   const tags = safeJSON(g.tags, []).filter(t => typeof t === 'string' && t);
   const image = gameImage(env, g);
@@ -68,6 +68,8 @@ export function playJSONLD(env, g, description, studio = null) {
     isAccessibleForFree: true,
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD', availability: 'https://schema.org/InStock', url: page },
     potentialAction: { '@type': 'PlayAction', target: page },
+    // The Rookie Score (1-10 player ratings), once there are a few.
+    ...(rating && rating.count >= 3 ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: rating.average, bestRating: 10, worstRating: 1, ratingCount: rating.count } } : {}),
   };
   return [{
     '@context': 'https://schema.org',

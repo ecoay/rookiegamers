@@ -137,3 +137,16 @@
 .hkin p { margin: 4px 0; }
 .hkin .acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .hkin select { background: var(--panel2); color: var(--ink); border: 1px solid var(--line2); border-radius: 8px; padding: 6px 8px; max-width: 100%; }
+/* Player reports (the inbox sheet). Same palette as home.css. */
+.newn { color: var(--lime); }
+.fbfilt { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.fbfilt select, .fbf select, .fbf input { padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel2); color: inherit; font: inherit; font-size: 14px; }
+.fbl { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.fbi { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--panel2); }
+.fbh { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.fbh small { color: var(--muted); margin-left: auto; }
+.newdot { width: 8px; height: 8px; border-radius: 50%; background: var(--lime); display: inline-block; }
+.fbt { white-space: pre-line; margin: 8px 0; overflow-wrap: anywhere; }
+.fbi pre { white-space: pre-wrap; font-size: 12px; max-height: 220px; overflow: auto; }
+.fbf { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.fbf input { flex: 1; min-width: 180px; }

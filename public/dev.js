@@ -45,8 +45,10 @@
 
   const route = scroll => {
     const h = decodeURIComponent(location.hash.slice(1));
-    const named = { ai: 'keys', keys: 'keys', money: 'money', studios: 'studios', add: 'add' }[h];
+    const named = { ai: 'keys', keys: 'keys', money: 'money', studios: 'studios', add: 'add', inbox: 'inbox' }[h];
     if (named) return sheet(named);
+    const ib = /^inbox=([a-z0-9-]+)$/.exec(h);
+    if (ib) { const gs = $('#fbGame'); if (gs) { gs.value = ib[1]; fbApply(); } return sheet('inbox'); }
     const m = /^g=([a-z0-9-]+)(&publish)?/.exec(h);
     if (m && rows.some(r => r.dataset.g === m[1])) {
       pick(m[1], scroll);
@@ -54,6 +56,30 @@
       if (n) { n.classList.add('flash'); setTimeout(() => n.classList.remove('flash'), 1400); }
     }
   };
+  // Player reports: filter by game, kind and status; save a report's status and reply.
+  function fbApply() {
+    const g = ($('#fbGame') || {}).value || '', k = ($('#fbKind') || {}).value || '', st = ($('#fbStatus') || {}).value || '';
+    let shown = 0;
+    $$('.fbi').forEach(li => {
+      const on = (!g || li.dataset.game === g) && (!k || li.dataset.kind === k) && (!st || (st === 'open' ? li.dataset.status === 'new' || li.dataset.status === 'seen' : li.dataset.status === st));
+      li.hidden = !on; if (on) shown++;
+    });
+    const none = $('#fbNone'); if (none) none.hidden = shown > 0;
+  }
+  ['#fbGame', '#fbKind', '#fbStatus'].forEach(id => { const el = $(id); if (el) el.onchange = fbApply; });
+  fbApply();
+  $$('.fbi [data-fb-save]').forEach(b => b.onclick = async () => {
+    const li = b.closest('.fbi'), msg = $('.msg', li), status = $('select', li).value;
+    try { await api('POST', '/inbox/' + li.dataset.fb, { status, reply: $('input', li).value }); li.dataset.status = status; const d = $('.newdot', li); if (d && status !== 'new') d.remove(); say(msg, 'Saved'); }
+    catch (err) { say(msg, err.message, true); }
+  });
+  // Opening a new report marks it seen.
+  $$('.fbi').forEach(li => li.addEventListener('click', e => {
+    if (li.dataset.status !== 'new' || e.target.closest('select,input,button')) return;
+    li.dataset.status = 'seen'; $('select', li).value = 'seen'; const d = $('.newdot', li); if (d) d.remove();
+    api('POST', '/inbox/' + li.dataset.fb, { status: 'seen' }).catch(() => {});
+  }));
+
   addEventListener('hashchange', () => route(true));
   if (rows.length) pick(rows[0].dataset.g);
   route(false);

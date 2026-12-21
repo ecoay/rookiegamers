@@ -19,6 +19,9 @@ import { friendState, listFriends, incomingRequests, gameLevel } from './friends
 import { FOOTER_LINKS, NEW_PAGES, DEV_JSONLD, DOCS_JSONLD, HALL_OF_FAME_JSONLD, PLAY_PAGES } from './seo/copy.js';
 import { gameImage, playJSONLD, DEFAULT_OG_IMAGE } from './seo/dynamic.js';
 import { getBotId, twitchProfiles } from './twitch-bot.js';
+import { reviewSummary, listReviews, listComments, myReview, playedMs, inbox } from './community.js';
+import { communityBlock, feedbackButton, feedbackDialog, findPlayersPanel, awardImg } from './community-pages.js';
+import { isAdmin } from './admin.js';
 
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const html = (body, status = 200, headers = {}) => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...headers } });
@@ -158,22 +161,27 @@ async function play(DB, req, env, url, slug) {
   const more = others.filter(o => o.slug !== g.slug).slice(0, 4);
   const v = gameView(g);
   const hackPanel = await playHackPanel(DB, g, me);
+  const [summary, reviews, comments, mine, played] = await Promise.all([reviewSummary(DB, g.slug), listReviews(DB, g.slug), listComments(DB, g.slug),
+    me ? myReview(DB, g.slug, me.id) : null, me ? playedMs(DB, g.slug, me.id) : 0]);
+  const mod = !!me && (g.owner_id === me.id || isAdmin(env, me.id));
+  const cmty = communityBlock({ g, summary, reviews, comments, me, mine, playedMs: played, mod });
   const body = `<div class="play"><div><div class="stage">${gameLoading(g, f)}${gameIframe(g, f)}</div>
-<div class="stagebar"><div><h1>${esc(g.title)}</h1><span class="muted">by ${esc(g.developer)}</span>${studio ? ` <a class="studio-by" href="/studio/${esc(studio.slug)}">${studioLogo(studio)}<span>${esc(studio.name)}</span></a>` : ''}</div><div class="acts"><button class="btn ghost small" id="soundBtn" type="button" aria-pressed="false" title="Mute or unmute the game">Sound on</button><button class="btn small" id="shareBtn" type="button">Share</button><button class="btn ghost small" id="fs" type="button">Full screen</button><a class="btn ghost small" id="popBtn" href="/play/${esc(g.slug)}/popout" target="_blank" rel="noopener" title="Play in its own tab, filling the window">Pop out</a></div></div>
-${hackPanel}<p class="muted">${esc(g.blurb)}</p>${g.social_accounts ? `<p class="muted small">${SOCIAL_NOTE}</p>` : ''}</div>
-<aside class="side"><div class="panel"><h3><span>${esc(g.score_label)}</span><span class="tabs"><button type="button" data-b="m" aria-pressed="true">${esc(monthLabel(monthKey()))}</button><button type="button" data-b="a" aria-pressed="false">All time</button></span></h3>
+<div class="stagebar"><div><h1>${esc(g.title)}</h1><span class="muted">by ${esc(g.developer)}</span>${studio ? ` <a class="studio-by" href="/studio/${esc(studio.slug)}">${studioLogo(studio)}<span>${esc(studio.name)}</span></a>` : ''}</div><div class="acts"><button class="btn ghost small" id="soundBtn" type="button" aria-pressed="false" title="Mute or unmute the game">Sound on</button><button class="btn small" id="shareBtn" type="button">Share</button><button class="btn ghost small" id="fs" type="button">Full screen</button><a class="btn ghost small" id="popBtn" href="/play/${esc(g.slug)}/popout" target="_blank" rel="noopener" title="Play in its own tab, filling the window">Pop out</a>${feedbackButton}</div></div>
+${hackPanel}<p class="muted">${esc(g.blurb)}</p>${g.social_accounts ? `<p class="muted small">${SOCIAL_NOTE}</p>` : ''}${cmty}</div>
+<aside class="side">${findPlayersPanel(g)}<div class="panel"><h3><span>${esc(g.score_label)}</span><span class="tabs"><button type="button" data-b="m" aria-pressed="true">${esc(monthLabel(monthKey()))}</button><button type="button" data-b="a" aria-pressed="false">All time</button></span></h3>
 <div id="bm">${boardList(monthly, g.score_label)}</div><div id="ba" hidden>${boardList(alltime, g.score_label)}</div></div>
 <div class="panel"><h3>Hall of Fame</h3>${hall.length ? `<ol class="board">${hall.map(h => `<li class="top${h.rank}"><span class="n">${h.rank}</span><span class="who"><a href="/u/${esc(h.player.id)}">${esc(h.player.name)}</a><small>${esc(h.monthLabel)}</small></span><span class="s">${h.score.toLocaleString('en-US')}</span></li>`).join('')}</ol>` : '<p class="muted">At the end of each month the top 3 are kept here forever and earn a title shown across RookieGamers.</p>'}</div>
 <div class="panel banner" id="rgBanner" hidden></div>
 ${more.length ? `<div class="panel"><h3>Play next</h3><div class="shelf" style="grid-template-columns:repeat(2,minmax(0,1fr))">${more.map(card).join('')}</div></div>` : ''}</aside></div>
 ${signinDialog(g)}
-${shareDialog(me)}`;
-  const boot = { game: v.slug, title: v.title, origins: frame.origins, ref, signedIn: !!me };
+${shareDialog(me)}
+${feedbackDialog(g, me)}`;
+  const boot = { game: v.slug, title: v.title, origins: frame.origins, ref, signedIn: !!me, me: me ? me.id : null, multiplayer: !!g.multiplayer, mod };
   const desc = playDescription(g);
   return html(layout({ title: `Play ${g.title} free online`, desc, me, active: '/play/' + g.slug, body, url: siteURL(env) + '/play/' + g.slug,
-    canonicalPath: '/play/' + g.slug, jsonld: g.hackathonOnly ? [] : playJSONLD(env, g, desc, studio), robots: g.hackathonOnly ? 'noindex' : undefined,
+    canonicalPath: '/play/' + g.slug, jsonld: g.hackathonOnly ? [] : playJSONLD(env, g, desc, studio, summary), robots: g.hackathonOnly ? 'noindex' : undefined,
     og: { title: `Play ${g.title} free on RookieGamers`, image: gameImage(env, g), alt: `${g.title} on RookieGamers` },
-    scripts: `<script>window.RG_PLAY=${data(boot)}</script><script src="/portal.js"></script>` }));
+    scripts: `<script>window.RG_PLAY=${data(boot)}</script><script src="/portal.js"></script><script src="/community.js" defer></script>` }));
 }
 
 // /play/<slug>/popout: the game alone in its own tab, filling the window under a slim bar with the
@@ -450,6 +458,7 @@ ${inventory}
 ${friends}
 ${mine ? `<h2>Your profile</h2><form class="form" id="profForm"><input name="name" maxlength="18" value="${esc(pub.name)}" aria-label="Display name">
 ${titles.results.length ? `<select name="title" style="padding:10px;border-radius:12px;background:var(--panel2);color:var(--text);border:1px solid var(--line)"><option value="">No title</option>${titles.results.map(t => `<option${t.title === pub.title ? ' selected' : ''}>${esc(t.title)}</option>`).join('')}</select>` : ''}
+<label class="chk muted"><input type="checkbox" name="discoverable"${p.discoverable === 0 ? '' : ' checked'}> Show me in Find players on multiplayer games (friends always see you)</label>
 <div style="display:flex;gap:8px"><button class="btn" type="submit">Save</button><button class="btn ghost" type="button" id="signOut">Sign out</button></div><div id="profMsg"></div></form>${growth}
 <details class="danger" style="margin-top:28px"><summary class="muted">Delete my account</summary><p class="muted">This removes your profile, linked sign-ins, scores, gems and play history for good. See <a href="/data-deletion">data deletion</a>.</p>
 <form class="form" id="delForm"><input name="confirm" placeholder="Type DELETE" aria-label="Type DELETE to confirm" autocomplete="off"><button class="btn ghost" type="submit">Delete my account</button><div id="delMsg"></div></form></details>` : ''}
@@ -458,7 +467,7 @@ ${onStudios.length ? `<h2>Studios</h2><div class="steam">${onStudios.map(st => `
 ${mine ? '' : `<h2>Trophies</h2>${trophies}`}
 ${titles.results.length ? `<h2>Titles</h2><ul>${titles.results.map(t => `<li>${esc(t.title)}</li>`).join('')}</ul>` : ''}`;
   const script = mine ? `<script>${INVENTORY_JS}${FRIENDS_JS}
-document.getElementById('profForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/me',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:f.get('name'),title:f.has('title')?f.get('title'):undefined})});document.getElementById('profMsg').innerHTML=r.ok?'<div class="note ok">Saved.</div>':'<div class="note err">Couldn\\'t save.</div>';if(r.ok)setTimeout(()=>location.reload(),500)};
+document.getElementById('profForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/me',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:f.get('name'),title:f.has('title')?f.get('title'):undefined,discoverable:f.has('discoverable')})});document.getElementById('profMsg').innerHTML=r.ok?'<div class="note ok">Saved.</div>':'<div class="note err">Couldn\\'t save.</div>';if(r.ok)setTimeout(()=>location.reload(),500)};
 document.getElementById('delForm').onsubmit=async e=>{e.preventDefault();const c=new FormData(e.target).get('confirm');const r=await fetch('/api/me/delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({confirm:c})});const j=await r.json().catch(()=>({}));if(r.ok){location.href='/data-deletion?done=1';return}document.getElementById('delMsg').innerHTML='<div class="note err"></div>';document.getElementById('delMsg').firstChild.textContent=j.error||'Could not delete.'};
 document.querySelectorAll('[data-leave]').forEach(b=>b.onclick=async()=>{if(!confirm('Leave this studio\'s team?'))return;const r=await fetch('/api/studios/leave',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({studio:b.dataset.leave})});if(r.ok)location.reload()});
 document.getElementById('signOut').onclick=async()=>{await fetch('/api/auth/signout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});location.href='/'};
@@ -649,7 +658,10 @@ ${STUDIO_JS}
   const hacks = await openHackathons(DB);
   const entered = {};
   if (games.length) for (const r of (await DB.prepare(`SELECT e.game, e.status, h.slug, h.title FROM hackathon_entries e JOIN hackathons h ON h.slug = e.hackathon WHERE e.game IN (${games.map(() => '?').join(',')})`).bind(...games.map(g => g.slug)).all()).results) (entered[r.game] ||= []).push(r);
-  return html(devHomePage({ me, site, isAdmin, games, keys, studios, plays, cash, agents, studiosHTML, scripts, hacks, entered }));
+  // Player bug reports and feedback (the inbox sheet) and each game's Rookie Score.
+  const [box, scores] = await Promise.all([inbox(DB, me.id, { limit: 150 }), Promise.all(games.map(g => reviewSummary(DB, g.slug)))]);
+  const ratings = Object.fromEntries(games.map((g, i) => [g.slug, scores[i]]));
+  return html(devHomePage({ me, site, isAdmin, games, keys, studios, plays, cash, agents, studiosHTML, scripts, hacks, entered, inbox: box, ratings }));
 }
 
 // Just enough Markdown for docs/SDK.md: headings, paragraphs, lists, tables, code.

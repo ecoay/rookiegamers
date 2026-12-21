@@ -10,6 +10,11 @@ import { listSaves, writeSave } from './saves.js';
 import { listFriends, friendAction, incomingRequests, getGameXp, addGameXp } from './friends.js';
 import { FRAMES, FRAME_EARN, ownedFrames, claimFrames, buyFrame, equipFrame } from './frames.js';
 import { moneyV1, moneyDev } from './money-api.js';
+import * as cm from './community.js';
+
+// Admins (ADMIN_PLAYERS) can hide any comment or review. Same check as src/admin.js.
+const adminId = (env, pid) => !!pid && String(env.ADMIN_PLAYERS || '').split(',').map(s => s.trim()).filter(Boolean).includes(pid);
+const gameArg = (method, url, b) => String(method === 'GET' ? url.searchParams.get('game') || '' : b.game || '');
 
 export const json = (data, status = 200, extra = {}) => {
   const h = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra });
@@ -188,7 +193,11 @@ export async function apiV1(req, env, DB, url) {
     if (!g) return cjson({ error: 'Unknown game.' }, 404);
     const pid = await bearerPlayer(DB, env, req, g.slug);
     if (!pid) return cjson({ error: 'Sign in to see your friends.', signin: true }, 401);
-    if (method === 'GET') return cjson({ friends: await listFriends(DB, pid, g.slug), requests: await incomingRequests(DB, pid) });
+    if (method === 'GET') {
+      const friends = await listFriends(DB, pid, g.slug);
+      const live = await cm.presence(DB, friends.map(f => f.id), g.slug);
+      return cjson({ friends: friends.map(f => ({ ...f, online: !!live[f.id], playingNow: !!(live[f.id] && live[f.id].playingNow) })), requests: await incomingRequests(DB, pid) });
+    }
     const r = await friendAction(DB, pid, String(b.player || ''), String(b.action || 'add'));
     return cjson(r, r.status);
   }
@@ -215,6 +224,27 @@ export async function apiV1(req, env, DB, url) {
     if (method === 'GET') return cjson({ saves: await listSaves(DB, g.slug, pid) });
     const r = await writeSave(DB, g.slug, pid, { key: b.key, value: b.value, base: b.base });
     return cjson(r, r.status);
+  }
+
+  // Community: the Rookie Score, comments, bug reports and feedback, Find players and match invites.
+  if (['/reviews', '/comments', '/feedback', '/players', '/looking', '/match', '/match/answer'].includes(path) && (method === 'GET' || method === 'POST')) {
+    const b = method === 'POST' ? await readJSON(req) : {};
+    const g = await playableGame(DB, gameArg(method, url, b));
+    if (!g) return cjson({ error: 'Unknown game.' }, 404);
+    const pid = await bearerPlayer(DB, env, req, g.slug);
+    if (method === 'GET' && path === '/reviews') return cjson({ summary: await cm.reviewSummary(DB, g.slug), reviews: await cm.listReviews(DB, g.slug, { limit: Number(url.searchParams.get('limit')) || 20, offset: Number(url.searchParams.get('offset')) || 0 }), mine: pid ? await cm.myReview(DB, g.slug, pid) : null });
+    if (method === 'GET' && path === '/comments') return cjson({ comments: await cm.listComments(DB, g.slug, { before: url.searchParams.get('before') }) });
+    if (method === 'GET' && path === '/players') return cjson(await cm.discover(DB, g, pid));
+    if (!pid) return cjson({ error: 'Sign in first.', signin: true }, 401);
+    let r;
+    if (path === '/reviews') r = await cm.saveReview(DB, g, pid, b);
+    else if (path === '/comments') r = await cm.addComment(DB, g, pid, b);
+    else if (path === '/feedback') r = method === 'GET' ? { status: 200, reports: await cm.myFeedback(DB, g.slug, pid) } : await cm.sendFeedback(DB, g, pid, b);
+    else if (path === '/looking' && method === 'POST') r = await cm.setLooking(DB, g, pid, b);
+    else if (path === '/match') r = method === 'GET' ? { status: 200, invites: await cm.myInvites(DB, pid, g.slug), sent: await cm.sentInvites(DB, pid, g.slug) } : await cm.sendInvite(DB, g, pid, b);
+    else if (path === '/match/answer' && method === 'POST') r = await cm.answerInvite(DB, pid, b.id, b.action);
+    else r = { status: 404, error: 'Not found' };
+    return cjson(r, r.status || 200);
   }
 
   if ((m = path.match(/^\/players\/(p[a-f0-9]{20})$/)) && method === 'GET') {
@@ -255,7 +285,38 @@ export async function apiPortal(req, env, DB, url) {
     return json(r, r.status);
   }
   if (path === '/api/auth/signout' && method === 'POST') return json({ ok: true }, 200, { 'set-cookie': await signOut(DB, req) });
+
+  // Community on the game page. Reading is open to everyone; writing needs a session.
+  let cmm;
+  if ((cmm = path.match(/^\/api\/games\/([a-z0-9-]{1,32})\/(reviews|comments|players|review|feedback|looking|invites|reviews\/(p[a-f0-9]{20})\/hide)$/))) {
+    const g = await playableGame(DB, cmm[1]);
+    if (!g) return json({ error: 'Unknown game.' }, 404);
+    const what = cmm[2];
+    if (method === 'GET' && what === 'reviews') return json({ summary: await cm.reviewSummary(DB, g.slug), reviews: await cm.listReviews(DB, g.slug, { offset: Number(url.searchParams.get('offset')) || 0 }) });
+    if (method === 'GET' && what === 'comments') return json({ comments: await cm.listComments(DB, g.slug, { before: url.searchParams.get('before') }) });
+    if (method === 'GET' && what === 'players') return json({ ...(await cm.discover(DB, g, pid)), invites: pid ? await cm.myInvites(DB, pid, g.slug) : [] });
+    if (!pid) return json({ error: 'Sign in first.', signin: true }, 401);
+    const b = method === 'POST' ? await readJSON(req) : {};
+    let r;
+    if (what === 'review' && method === 'POST') r = await cm.saveReview(DB, g, pid, b);
+    else if (cmm[3] && method === 'POST') r = await cm.hideReview(DB, g, cmm[3], pid, { admin: adminId(env, pid), hidden: b.hidden !== false });
+    else if (what === 'comments' && method === 'POST') r = await cm.addComment(DB, g, pid, b);
+    else if (what === 'feedback') r = method === 'GET' ? { status: 200, reports: await cm.myFeedback(DB, g.slug, pid) } : await cm.sendFeedback(DB, g, pid, b);
+    else if (what === 'looking' && method === 'POST') r = await cm.setLooking(DB, g, pid, b);
+    else if (what === 'invites' && method === 'POST') r = await cm.sendInvite(DB, g, pid, b);
+    else r = { status: 404, error: 'Not found' };
+    return json(r, r.status || 200);
+  }
   if (!pid) return json({ error: 'Sign in first.', signin: true }, 401);
+  if ((cmm = path.match(/^\/api\/comments\/(c[a-f0-9]{16})\/remove$/)) && method === 'POST') {
+    const r = await cm.removeComment(DB, cmm[1], pid, { admin: adminId(env, pid) });
+    return json(r, r.status);
+  }
+  if (path === '/api/invites' && method === 'GET') return json({ invites: await cm.myInvites(DB, pid) });
+  if ((cmm = path.match(/^\/api\/invites\/(mi[a-f0-9]{16})$/)) && method === 'POST') {
+    const r = await cm.answerInvite(DB, pid, cmm[1], (await readJSON(req)).action);
+    return json(r, r.status);
+  }
 
   // The Diamond Shop: platform icons bought with gems, or earned by milestones.
   if (path === '/api/shop' && method === 'GET') {
@@ -311,6 +372,7 @@ export async function apiPortal(req, env, DB, url) {
     }
     // 18+ unlocks the optional crypto layer later. It's a self-declaration, recorded with a time.
     if (b.adult === true) { sets.push('adult_at = COALESCE(adult_at, ?)'); vals.push(now()); }
+    if (typeof b.discoverable === 'boolean') { sets.push('discoverable = ?'); vals.push(b.discoverable ? 1 : 0); }
     if (sets.length) await DB.prepare(`UPDATE players SET ${sets.join(', ')} WHERE id = ?`).bind(...vals, pid).run();
     return json({ me: publicPlayer(await getPlayer(DB, pid)) });
   }
@@ -411,6 +473,15 @@ export async function apiDev(req, env, DB, url, { admin = false } = {}) {
         await DB.prepare('UPDATE games SET owner_id = ? WHERE slug = ?').bind(p.id, m[1]).run();
         return json({ ok: true, owner: p.id });
       }
+    }
+    // Bug reports and feedback from players (admins: every game's).
+    if (path === '/inbox' && method === 'GET') {
+      const q = url.searchParams;
+      return json(await cm.inbox(DB, pid, { game: q.get('game'), status: q.get('status'), kind: q.get('kind'), admin }));
+    }
+    if ((m = path.match(/^\/inbox\/(f[a-f0-9]{16})$/)) && method === 'POST') {
+      const r = await cm.updateFeedback(DB, pid, m[1], await readJSON(req), { admin });
+      return json(r, r.status);
     }
     // Products, ad review, revenue and payouts.
     const r = await moneyDev(req, env, DB, url, path, pid, admin);

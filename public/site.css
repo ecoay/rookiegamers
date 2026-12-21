@@ -206,3 +206,38 @@ body.pop{display:flex;flex-direction:column;height:100vh;height:100dvh}
 /* 404 */
 .lost .btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 .lostq{display:flex;gap:8px;max-width:560px}.lostq input{flex:1;min-width:0;padding:10px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit}.lostq input:focus{outline:2px solid var(--violet);outline-offset:2px}
+/* Community on the game page (src/community-pages.js): Rookie Score, reviews, comments, feedback, Find players. */
+.cmty{margin:24px 0 8px;padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r)}
+.rhead{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:12px}
+.rnums{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+.rmeter,.ravg{display:flex;flex-direction:column;line-height:1.1}
+.rmeter b{font-size:44px;letter-spacing:-.03em}.rmeter.gg b{color:var(--good)}.rmeter.mid b{color:var(--hot2)}.rmeter.none b{font-size:28px;color:var(--dim)}
+.ravg b{font-size:30px}.rmeter span,.ravg span{color:var(--dim);font-size:13px;font-weight:600}
+.award{width:88px;height:88px;object-fit:contain;filter:drop-shadow(0 6px 14px rgba(0,0,0,.5))}
+.award.aw-silver{filter:grayscale(1) brightness(1.35) contrast(1.05) drop-shadow(0 6px 14px rgba(0,0,0,.5))}
+.award.aw-gold{filter:sepia(.4) saturate(2.2) hue-rotate(8deg) brightness(1.2) drop-shadow(0 6px 14px rgba(0,0,0,.5))}
+.rate{display:grid;gap:8px;margin:6px 0 14px}
+.r10{display:flex;gap:4px;flex-wrap:wrap}
+.r10 button{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:700 15px system-ui,sans-serif;cursor:pointer}
+.r10 button.hi{border-color:rgba(61,220,151,.4)}
+.r10 button[aria-checked=true]{background:var(--violet);border-color:var(--violet);color:#fff}
+.rate textarea,.cform textarea,.fb textarea,.lfg input[name=note]{width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;resize:vertical}
+.rate .acts,.cform .acts,.lfg .acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rvs,.cms,.replies,.fbmine{list-style:none;padding:0;margin:10px 0;display:grid;gap:10px}
+.rv,.cm{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.rv p,.cm p{margin:6px 0;white-space:pre-line;overflow-wrap:anywhere}
+.cwho{display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:inherit;margin-right:8px}
+.cwho .av{width:28px;height:28px}.cwho .av img{width:100%;height:100%;border-radius:50%}
+.rsc{font-weight:800;font-size:13px;padding:2px 8px;border-radius:999px}.rsc.gg{background:rgba(61,220,151,.15);color:var(--good)}.rsc.mid{background:rgba(255,138,61,.15);color:var(--hot2)}
+.cm.dev{border-color:var(--violet)}.cm .pill{position:static;margin-right:6px}
+.replies{margin:6px 0 0 22px}.replies .cm{background:var(--panel)}
+.cacts{display:flex;gap:12px}
+.lnk{border:0;background:none;padding:0;color:var(--dim);font:600 13px system-ui,sans-serif;cursor:pointer;text-decoration:underline}.lnk:hover{color:var(--text)}
+dialog.fb{width:min(520px,calc(100vw - 32px))}
+.fb .kinds{display:flex;gap:14px}.fb .fbmine li{padding:8px 10px;border:1px solid var(--line);border-radius:10px}.fb .fbmine p{margin:4px 0}.fb .reply{color:var(--good)}
+.fp h4{margin:12px 0 4px;font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em}
+.fp .flist li{padding:6px 8px;background:var(--bg);flex-wrap:wrap}.fp .flist .who{flex:1 1 120px}.fp .flist .who b{font-weight:600}.fp .fpa{display:flex;gap:4px;flex:0 0 auto;margin-left:auto}
+.fp .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);vertical-align:middle}
+.lfg{display:grid;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.lfg h4{margin:0}
+.lfg select{padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text)}
+.chk{display:flex;gap:6px;align-items:center}

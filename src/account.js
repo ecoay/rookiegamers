@@ -32,6 +32,13 @@ export async function deleteAccount(DB, pid) {
     by('UPDATE plays SET player_id = NULL WHERE player_id = ?'),
     DB.prepare("UPDATE hall SET player_id = ?, name = 'Deleted player' WHERE player_id = ?").bind(GONE, pid),
     by("UPDATE players SET referred_by = NULL WHERE referred_by = ?"),
+    // Community: reviews, comments, looking-for-players posts and match invites go; bug reports stay
+    // with the developer but no longer name the player.
+    by('DELETE FROM reviews WHERE player_id = ?'),
+    DB.prepare('DELETE FROM comments WHERE player_id = ? OR parent IN (SELECT id FROM comments WHERE player_id = ?)').bind(pid, pid),
+    by('DELETE FROM lfg WHERE player_id = ?'),
+    DB.prepare('DELETE FROM match_invites WHERE from_id = ? OR to_id = ?').bind(pid, pid),
+    by('UPDATE feedback SET player_id = NULL WHERE player_id = ?'),
   ];
   if (p.email) steps.push(DB.prepare('DELETE FROM login_tokens WHERE email = ?').bind(p.email));
   // Store tables exist once money.js has migrated; skip them quietly if not.

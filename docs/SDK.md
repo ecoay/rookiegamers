@@ -166,13 +166,79 @@ Every player has one friends list across all RookieGamers games. Players send an
 | `rg.friends.remove(player)` | `{ ok, state: "none" }`. Also declines or cancels a request |
 | `rg.friends.invite()` | An invite link, same as `rg.invite.link()` |
 
-Each friend has their public profile (`id, name, avatar, frame, level, title`), plus `plays` (whether they have played your game), `lastPlayed` and `gameLevel` (their level in your game). `requests` are players waiting for an answer. `player` is a player id or a friend object. A player can have up to 500 friends.
+Each friend has their public profile (`id, name, avatar, frame, level, title`), plus `plays` (whether they have played your game), `lastPlayed`, `gameLevel` (their level in your game), `online` (playing any RookieGamers game in the last 3 minutes) and `playingNow` (in your game right now). `requests` are players waiting for an answer. `player` is a player id or a friend object. A player can have up to 500 friends.
+
+**Use this list, not your own.** Games on RookieGamers don't keep a separate friends list, on the portal or on their own site: the RookieGamers list works the same everywhere the SDK runs (standalone sites sign players in with the RookieGamers popup), so a friend added in one place is there in every game, and invites always reach a real player. If your game already has a friends list, switch its reads and writes to `rg.friends` and `rg.match`, and drop your own table.
 
 ```js
 const { friends } = await rg.friends.list();
 const here = friends.filter(f => f.plays);
 showFriends(here); // e.g. "3 friends play this. Challenge one?"
 const board = await rg.scores.top({ friends: true });
+```
+
+### Find players and match invites
+
+For multiplayer games. Every multiplayer game page has a **Find players** panel, and your game can show the same lists.
+
+| Call | Returns |
+| --- | --- |
+| `rg.friends.discover()` | `{ ok, looking, online, regulars, friends, me }` (below). Guests get the lists without friend info |
+| `rg.friends.lookingForPlayers({ note, room, minutes })` | Posts "looking for players" on Find players for 15, 30 (default), 60 or 120 minutes. `room` lets others join straight in |
+| `rg.friends.stopLooking()` | Takes it down |
+| `rg.match.invite(friend, { room, text })` | `{ ok, invite: { id, to, room, expiresAt } }`. Friends only; the invite lasts 30 minutes, and a new one to the same friend replaces the old |
+| `rg.match.invites()` | `{ ok, invites, sent }`: open invites to this player for your game, and the ones they sent with each `status` (`open`, `accepted`, `declined`, `expired`) |
+| `rg.match.onInvite(fn)` | Calls `fn(invite)` for each new invite while the game is open (checked every 20 seconds). Returns a function that stops it |
+| `rg.match.accept(invite)` | `{ ok, room }`: join that room |
+| `rg.match.decline(invite)` | `{ ok }` |
+| `rg.match.room()` | The room this page was opened for (an invite, a share link or a Join button on Find players), or `null` |
+
+In `discover()`: `looking` is players who posted they want a match (`note`, `room`, `until`), `online` is players in your game right now, `regulars` is players with the most playtime in your game this month (friends left out), and `friends` is the player's friends with `online`, `plays` and `playingNow`. Strangers on the lists carry `state` (`none`, `sent`, `received`) and `mutual` (friends in common), so you can show an Add friend button with `rg.friends.add(player)`. Players can turn off "Show me in Find players" on their profile; then only their friends see them there.
+
+An invite reaches the friend in your game (`onInvite`) and on your game page on RookieGamers, where Join opens `/play/<slug>?room=<room>`. Your game reads the room with `rg.match.room()`.
+
+```js
+// Host: make a room on your server, then invite a friend to it.
+const room = await myServer.createRoom();
+await rg.match.invite(friend, { room, text: 'Ranked 2v2?' });
+
+// Everyone: join a room the page was opened for, or one a friend invites you to.
+if (rg.match.room()) joinRoom(rg.match.room());
+rg.match.onInvite(async inv => {
+  if (await askPlayer(`${inv.from.name} wants to play`)) {
+    const { room } = await rg.match.accept(inv);
+    joinRoom(room);
+  } else rg.match.decline(inv);
+});
+```
+
+### Reviews and comments
+
+Every game page has the **Rookie Score**: signed-in players rate the game from 1 to 10 after 5 minutes of play. A 7 or more is **GG**, 1 to 6 is **Mid**, and the **Rookie Meter** is the share of players who rated it GG. With 10 or more ratings the game earns a Rookie Astronaut award on its page: bronze at 60%, silver at 75%, gold at 90%. Under it, players comment and reply. As the developer you can hide a review or comment that breaks the rules from your game page, and your own comments show a Developer badge.
+
+| Call | Returns |
+| --- | --- |
+| `rg.reviews.get({ offset })` | `{ ok, summary: { count, average, meter, verdict, award }, reviews, mine }` |
+| `rg.reviews.rate(score, text)` | `{ ok, review, summary }`. Ask after a good moment; it needs 5 minutes of play |
+| `rg.reviews.remove()` | Removes the player's rating |
+| `rg.comments.list({ before })` | `{ ok, comments }`, newest first, each with `replies` |
+| `rg.comments.post(text, { parent })` | `{ ok, comment }`. `parent` is a comment id to reply to |
+
+### Bug reports and feedback
+
+Players report bugs and send feedback from the **Report a bug** button on your game page, or from inside your game. Reports land in **Player reports** on [/dev](/dev), where you mark them seen, fixed or closed and reply; the player sees the status and your reply next to their report. Your AI reads them with the MCP tools `list_feedback` and `update_feedback`.
+
+| Call | Returns |
+| --- | --- |
+| `rg.feedback.send({ kind, message, data })` | `{ ok, id }`. `kind` is `"bug"`, `"feedback"` or `"idea"`. `data` is anything that helps you fix it (level, save state, last error) |
+| `rg.feedback.open({ kind, data })` | Opens the portal's own report form (on the game page; elsewhere, your game page in a new tab) |
+| `rg.feedback.mine()` | `{ ok, reports }` with each one's `status` and `reply` |
+
+The browser, screen size and page address are added to every report. Players can send up to 10 a day per game.
+
+```js
+window.addEventListener('error', e => { lastError = String(e.message); });
+reportButton.onclick = () => rg.feedback.open({ kind: 'bug', data: { level, lastError } });
 ```
 
 ### Game levels
@@ -352,6 +418,8 @@ All calls take `Authorization: Bearer rgk_...` (make a key at `rookiegamers.com/
 | `PUT /api/dev/games/<slug>/builds/<version>/files/<path>` | Upload one file of a build (raw body) |
 | `GET /api/dev/games/<slug>/builds` | Uploaded builds |
 | `POST /api/dev/games/<slug>/publish` | Make a build live: `{ version }` (latest build if left out). A first game goes to review instead (202, `pending: true`) |
+| `GET /api/dev/inbox?game=&status=&kind=` | Player bug reports and feedback for your games. `status`: `open` (new and seen), `new`, `seen`, `fixed`, `closed` |
+| `POST /api/dev/inbox/<id>` | `{ status, reply }`: mark a report and reply to the player |
 | `POST /api/dev/games/<slug>/unpublish` | Take the game down |
 | `GET /api/dev/hackathons` | Hackathons taking entries, and where your games are entered (with share links) |
 | `POST /api/dev/games/<slug>/hackathon` | Enter the game in a hackathon: `{ hackathon }`. Hackathon only, never the main site; waits for approval |

@@ -599,7 +599,124 @@
   };
   const wallet = { available: false, async get() { return null; } };
 
-  window.rg = { version: '1.8.0', portal: PORTAL, staging: STAGING, init, game, user, scores, friends: friendsApi, level, fame, promo, share, data, invite, store: storeApi, guild, ads, audio, wallet,
+  /* ---------- community: Find players, match invites, reviews, comments, feedback ---------- */
+
+  const enc = encodeURIComponent;
+  const signedCall = async (method, path, body, why) => {
+    await ready();
+    if (!await freshToken()) return bad(why || 'Sign in first.', { signin: true });
+    return call(method, path, body, true);
+  };
+  const TEST_PLAYER = { id: 'p_stranger', name: 'Test Rookie', avatar: null, frame: null, level: 4, title: null, friend: false, online: true, state: 'none', mutual: 1 };
+
+  // Find players (multiplayer games): who's looking for a match, who's playing now, regulars to add,
+  // and the player's friends with who is online and in this game. Works for guests too (no friends).
+  friendsApi.discover = async function () {
+    await ready();
+    if (S.mode === 'test') return ok({ looking: [Object.assign({}, TEST_PLAYER, { note: 'Need one more for 2v2', room: 'test-room' })], online: [TEST_PLAYER], regulars: [], friends: [{ id: 'p_friend', name: 'Test Friend', avatar: null, level: 5, friend: true, online: true, plays: true, playingNow: true }], me: { looking: null, discoverable: true } });
+    return call('GET', '/players?game=' + enc(S.game), null, true);
+  };
+  // Post that the player wants a match: { note, room, minutes: 15 | 30 | 60 | 120 }. Shows on Find players.
+  friendsApi.lookingForPlayers = async function (o) {
+    o = o || {};
+    if ((await ready(), S.mode) === 'test') return ok({ looking: { note: o.note || '', room: o.room || null, until: Date.now() + (o.minutes || 30) * 60000 } });
+    return signedCall('POST', '/looking', { game: S.game, note: o.note, room: o.room, minutes: o.minutes });
+  };
+  friendsApi.stopLooking = async function () {
+    if ((await ready(), S.mode) === 'test') return ok({ looking: null });
+    return signedCall('POST', '/looking', { game: S.game, off: true });
+  };
+
+  // Match invites between RookieGamers friends. The game makes a room, invites a friend to it, and
+  // the friend's game hears about it (onInvite) or sees it on the game page, then joins that room.
+  const inviteFns = [];
+  let invitePoll = null;
+  const seenInvites = new Set();
+  async function pollInvites() {
+    if (document.visibilityState !== 'visible' || !S.user) return;
+    const r = await call('GET', '/match?game=' + enc(S.game), null, true);
+    if (!r.ok) return;
+    for (const i of r.invites || []) if (!seenInvites.has(i.id)) { seenInvites.add(i.id); inviteFns.slice().forEach(fn => { try { fn(i); } catch (e) { console.error(e); } }); }
+  }
+  const match = {
+    // invite(friend, { room, text }) → { ok, invite: { id, to, room, expiresAt } }. Friends only; lasts 30 minutes.
+    async invite(player, o) {
+      o = o || {};
+      await ready();
+      if (S.mode === 'test') return ok({ invite: { id: 'mi_test', to: String(player && player.id || player), room: o.room || null, expiresAt: Date.now() + 1800000 } });
+      return signedCall('POST', '/match', { game: S.game, player: String(player && player.id || player || ''), room: o.room, text: o.text }, 'Sign in to invite friends.');
+    },
+    // Open invites to this player for this game, and the ones they sent (with each one's status).
+    async invites() {
+      await ready();
+      if (S.mode === 'test') return ok({ invites: [{ id: 'mi_test', game: S.game, from: { id: 'p_friend', name: 'Test Friend', level: 5 }, room: 'test-room', text: 'Rematch?', at: Date.now(), expiresAt: Date.now() + 1800000 }], sent: [] });
+      return signedCall('GET', '/match?game=' + enc(S.game));
+    },
+    // accept(invite) → { ok, room }: join that room. decline(invite) clears it.
+    async accept(inv) { return answerMatch(inv, 'accept'); },
+    async decline(inv) { return answerMatch(inv, 'decline'); },
+    // Calls fn(invite) for each new invite while the game is open (checked every 20 seconds).
+    // Returns a function that stops listening.
+    onInvite(fn) {
+      if (typeof fn !== 'function') return () => {};
+      inviteFns.push(fn);
+      if (!invitePoll) ready().then(() => { if (S.mode === 'test') return; pollInvites(); invitePoll = setInterval(pollInvites, 20000); });
+      return () => { const i = inviteFns.indexOf(fn); if (i >= 0) inviteFns.splice(i, 1); if (!inviteFns.length) { clearInterval(invitePoll); invitePoll = null; } };
+    },
+    // The room this page was opened for (from an invite, a share link or Find players), or null.
+    room() { return invite.room(); },
+  };
+  async function answerMatch(inv, action) {
+    await ready();
+    const id = String(inv && inv.id || inv || '');
+    if (S.mode === 'test') return ok({ room: action === 'accept' ? 'test-room' : null, accepted: action === 'accept' });
+    return signedCall('POST', '/match/answer', { game: S.game, id, action });
+  }
+
+  // The Rookie Score: players rate a game 1 to 10 after 5 minutes of play. The Rookie Meter is the
+  // share who rated it 7 or more ("GG"). get() → { summary, reviews, mine }; rate(score, text).
+  const reviews = {
+    async get(o) {
+      await ready(); o = o || {};
+      if (S.mode === 'test') return ok({ summary: { count: 12, average: 8.1, meter: 83, verdict: 'GG', award: { id: 'silver', name: 'Rookie Astronaut Silver' } }, reviews: [], mine: null });
+      return call('GET', '/reviews?game=' + enc(S.game) + (o.offset ? '&offset=' + (o.offset | 0) : ''), null, true);
+    },
+    async rate(score, text) {
+      await ready();
+      if (S.mode === 'test') return ok({ review: { score, text: text || '', gg: score >= 7 } });
+      return signedCall('POST', '/reviews', { game: S.game, score, text }, 'Sign in to rate games.');
+    },
+    async remove() { if ((await ready(), S.mode) === 'test') return ok({ removed: true }); return signedCall('POST', '/reviews', { game: S.game, remove: true }); },
+  };
+
+  const comments = {
+    async list(o) { await ready(); o = o || {}; if (S.mode === 'test') return ok({ comments: [] }); return call('GET', '/comments?game=' + enc(S.game) + (o.before ? '&before=' + enc(o.before) : ''), null, false); },
+    // post(text, { parent }) — parent: a comment id, to reply.
+    async post(text, o) { await ready(); o = o || {}; if (S.mode === 'test') return ok({ comment: { id: 'c_test', text, replies: [] } }); return signedCall('POST', '/comments', { game: S.game, text, parent: o.parent }, 'Sign in to comment.'); },
+  };
+
+  // Bug reports and feedback land in the developer's inbox on rookiegamers.com/dev (and list_feedback
+  // in the MCP server). send({ kind: 'bug' | 'feedback' | 'idea', message, data }): data is anything
+  // that helps fix it (level, save state, last error); the browser, screen and page are added.
+  const feedback = {
+    async send(o) {
+      await ready(); o = o || {};
+      const context = Object.assign({ sdk: '1.9.0', mode: S.mode, url: location.href.slice(0, 300), ua: navigator.userAgent.slice(0, 300), screen: screen.width + 'x' + screen.height, viewport: innerWidth + 'x' + innerHeight }, o.data && typeof o.data === 'object' ? { data: o.data } : {});
+      if (S.mode === 'test') { log('would send feedback', o); return ok({ id: 'f_test', message: 'Sent to the developer. Thanks!' }); }
+      return signedCall('POST', '/feedback', { game: S.game, kind: o.kind || o.type, text: o.message || o.text, context }, 'Sign in to send feedback.');
+    },
+    // Opens the portal's own report form (on the game page, or rookiegamers.com in a new tab elsewhere).
+    async open(o) {
+      await ready(); o = o || {};
+      if (S.mode === 'portal') return (await ask('feedback', { kind: o.kind || o.type, data: o.data }, 30 * 60000)) || ok({ sent: false });
+      if (S.mode !== 'test') window.open(PORTAL + '/play/' + S.game + '#feedback', '_blank', 'noopener');
+      return ok({ opened: true });
+    },
+    // The player's own reports, with the developer's status (new, seen, fixed, closed) and reply.
+    async mine() { if ((await ready(), S.mode) === 'test') return ok({ reports: [] }); return signedCall('GET', '/feedback?game=' + enc(S.game)); },
+  };
+
+  window.rg = { version: '1.9.0', portal: PORTAL, staging: STAGING, init, game, user, scores, friends: friendsApi, level, fame, promo, share, data, invite, store: storeApi, guild, ads, audio, wallet, match, reviews, comments, feedback,
     get mode() { return S.mode; } };
   if (SCRIPT && SCRIPT.dataset.game) init({ game: SCRIPT.dataset.game });
 })();

@@ -258,3 +258,13 @@ dialog.fb{width:min(520px,calc(100vw - 32px))}
 .ftile:hover{border-color:var(--violet)}.ftile span{display:flex;flex-direction:column;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ftile .av img{width:32px;height:32px;border-radius:50%}.ftile.on small{color:var(--good)}
 .flist .who>img{border-radius:50%;flex:none}.find{margin-top:12px}
+/* Friends hub (/friends) */
+.badge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--hot);color:#fff;font-size:11px;font-weight:700;vertical-align:middle}
+.fhub{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}.fside{display:grid;gap:14px}
+@media (max-width:900px){.fhub{grid-template-columns:1fr}}
+.fgroup{margin:18px 0 6px;font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim)}
+.fsent{margin-top:14px}.fsent summary{cursor:pointer}
+.feed{list-style:none;padding:0;margin:8px 0;display:grid;gap:6px}
+.feed li{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.feed li>span{flex:1;min-width:0}.feed li a{color:inherit}.feed .av img{width:32px;height:32px;border-radius:50%}.feed time{font-size:12px;white-space:nowrap}
+.ssbadge{display:inline-block;margin-top:6px;padding:2px 10px;border-radius:999px;background:#f5b82e;color:#2a1a00;font:700 12px system-ui,sans-serif}

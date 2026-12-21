@@ -91,12 +91,22 @@ export async function profileFor(DB, id, viewer = null) {
   const p = PLAYER_RE.test(String(id || '')) ? await getPlayer(DB, id) : null;
   if (!p) return { status: 404, error: 'Unknown player.' };
   const stats = await profileStats(DB, id);
-  const out = { status: 200, player: publicPlayer(p), stats, url: '/u/' + p.id };
+  const out = { status: 200, player: publicPlayer(p), stats, scenespot: await scenespotOf(DB, id), url: '/u/' + p.id };
   if (viewer && viewer !== id) {
     out.state = await friendState(DB, viewer, id);
     out.mutual = await mutualFriends(DB, viewer, id, 6);
   }
   return out;
+}
+
+// Public profiles show no linked social accounts except SceneSpot (user rule, 2026-12-21).
+export async function scenespotOf(DB, pid) {
+  const r = await DB.prepare("SELECT profile FROM identities WHERE player_id = ? AND provider = 'scenespot'").bind(pid).first();
+  if (!r) return null;
+  let prof = {};
+  try { prof = JSON.parse(r.profile || '{}'); } catch { /* keep empty */ }
+  const handle = typeof prof.handle === 'string' && /^[A-Za-z0-9._-]{1,40}$/.test(prof.handle) ? prof.handle : null;
+  return { linked: true, handle };
 }
 
 /* ---------- players met in matches ---------- */
@@ -271,4 +281,73 @@ async function addStates(DB, pid, list) {
     st[r.a === pid ? r.b : r.a] = r.status === 'accepted' ? 'friends' : r.requested_by === pid ? 'sent' : 'received';
   }
   return list.map(p => ({ ...p, state: st[p.id] || 'none' }));
+}
+
+/* ---------- the friends hub (/friends) ---------- */
+
+// Requests the player sent that are still waiting.
+export async function sentRequests(DB, pid) {
+  const rows = (await DB.prepare(`SELECT p.*, f.at AS asked_at FROM friends f JOIN players p ON p.id = CASE WHEN f.a = ? THEN f.b ELSE f.a END
+    WHERE (f.a = ? OR f.b = ?) AND f.status = 'pending' AND f.requested_by = ? ORDER BY f.at DESC LIMIT 100`).bind(pid, pid, pid, pid).all()).results;
+  return rows.map(r => ({ ...publicPlayer(r), askedAt: r.asked_at }));
+}
+
+// Friends with presence, grouped Steam style: in a game now, online on the site, offline (last seen).
+export async function friendsPresence(DB, pid) {
+  const t = now();
+  const rows = (await DB.prepare(`SELECT p.*, f.at AS since, (SELECT MAX(last_at) FROM plays WHERE player_id = p.id) AS last_play
+    FROM friends f JOIN players p ON p.id = CASE WHEN f.a = ? THEN f.b ELSE f.a END
+    WHERE (f.a = ? OR f.b = ?) AND f.status = 'accepted' ORDER BY p.seen_at DESC LIMIT 500`).bind(pid, pid, pid).all()).results;
+  const live = await nowPlaying(DB, rows.map(r => r.id));
+  const out = { inGame: [], online: [], offline: [], count: rows.length };
+  for (const r of rows) {
+    const lastSeen = Math.max(r.seen_at || 0, r.last_play || 0);
+    const f = { ...publicPlayer(r), since: r.since, lastSeen, nowPlaying: live[r.id] || null, online: !!live[r.id] || t - lastSeen < ONLINE_MS };
+    (f.nowPlaying ? out.inGame : f.online ? out.online : out.offline).push(f);
+  }
+  out.offline.sort((a, b) => b.lastSeen - a.lastSeen);
+  return out;
+}
+
+// What friends did lately (default 7 days), newest first: games played (with time), Hall of Fame
+// titles, ratings, and new friendships. Each item: { at, kind, player, game?, text }.
+export async function friendActivity(DB, pid, { days = 7, limit = 40 } = {}) {
+  const fs = (await friendIds(DB, pid)).slice(0, 200);
+  if (!fs.length) return [];
+  const since = now() - days * DAY, ph = qs(fs);
+  const [plays, titles, reviews, newFriends, people] = await Promise.all([
+    DB.prepare(`SELECT pl.player_id, pl.game, g.title, SUM(pl.ms) AS ms, MAX(pl.last_at) AS at FROM plays pl JOIN games g ON g.slug = pl.game
+      WHERE pl.player_id IN (${ph}) AND pl.last_at > ? GROUP BY pl.player_id, pl.game HAVING SUM(pl.ms) >= 120000 ORDER BY at DESC LIMIT 80`).bind(...fs, since).all(),
+    DB.prepare(`SELECT player_id, title, game, at FROM titles WHERE player_id IN (${ph}) AND at > ? ORDER BY at DESC LIMIT 30`).bind(...fs, since).all(),
+    DB.prepare(`SELECT r.player_id, r.game, r.score, r.updated_at AS at, g.title FROM reviews r JOIN games g ON g.slug = r.game
+      WHERE r.player_id IN (${ph}) AND r.hidden_at IS NULL AND r.updated_at > ? ORDER BY r.updated_at DESC LIMIT 30`).bind(...fs, since).all(),
+    DB.prepare(`SELECT a, b, at FROM friends WHERE status = 'accepted' AND at > ? AND (a IN (${ph}) OR b IN (${ph})) ORDER BY at DESC LIMIT 30`).bind(since, ...fs, ...fs).all(),
+    DB.prepare(`SELECT * FROM players WHERE id IN (${ph})`).bind(...fs).all(),
+  ]);
+  const who = Object.fromEntries(people.results.map(p => [p.id, publicPlayer(p)]));
+  const items = [];
+  for (const r of plays.results) items.push({ at: r.at, kind: 'played', player: who[r.player_id], game: { slug: r.game, title: r.title }, minutes: minutes(r.ms) });
+  for (const r of titles.results) items.push({ at: r.at, kind: 'title', player: who[r.player_id], title: r.title, game: r.game ? { slug: r.game } : null });
+  for (const r of reviews.results) items.push({ at: r.at, kind: 'rated', player: who[r.player_id], game: { slug: r.game, title: r.title }, score: r.score });
+  // A friendship between two of my friends shows once; with a stranger, it introduces them.
+  const fset = new Set(fs), seen = new Set();
+  const others = new Set(newFriends.results.flatMap(r => [r.a, r.b]).filter(id => !fset.has(id) && id !== pid));
+  if (others.size) {
+    const ids = [...others].slice(0, 90);
+    for (const p of (await DB.prepare(`SELECT * FROM players WHERE id IN (${qs(ids)})`).bind(...ids).all()).results) who[p.id] = publicPlayer(p);
+  }
+  for (const r of newFriends.results) {
+    if (r.a === pid || r.b === pid) continue;
+    const [x, y] = fset.has(r.a) ? [r.a, r.b] : [r.b, r.a];
+    const key = [x, y].sort().join();
+    if (seen.has(key) || !who[x] || !who[y]) continue;
+    seen.add(key);
+    items.push({ at: r.at, kind: 'friended', player: who[x], other: who[y] });
+  }
+  return items.filter(i => i.player).sort((a, b) => b.at - a.at).slice(0, limit);
+}
+
+// Pending friend requests waiting on the player (the nav badge).
+export async function requestCount(DB, pid) {
+  return (await DB.prepare("SELECT COUNT(*) AS n FROM friends WHERE (a = ? OR b = ?) AND status = 'pending' AND requested_by != ?").bind(pid, pid, pid).first()).n;
 }

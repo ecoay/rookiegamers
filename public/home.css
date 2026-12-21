@@ -277,3 +277,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .fr-rainbow{--ring:conic-gradient(#ff4d4d,#ffb84d,#fff04d,#4dff88,#4dd2ff,#9b6bff,#ff4dd2,#ff4d4d)}
 .fr-diamond{--ring:conic-gradient(#ffffff,#9fe6ff,#ffffff,#b9c2ff,#ffffff,#9fe6ff,#ffffff);box-shadow:0 0 16px rgba(170,225,255,.75)}
 .b.me .av img{object-fit:contain;border-radius:0}.b.me .av[class*=" fr-"]{border-width:2px}
+.rail a { position: relative; }
+.rail a .nb { position: absolute; top: 6px; right: 8px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--lime); color: var(--ink); font: 700 11px/18px system-ui, sans-serif; text-align: center; font-style: normal; }
+.rail a.on .nb { background: var(--ink); color: var(--lime); }

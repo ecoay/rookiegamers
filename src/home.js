@@ -94,10 +94,10 @@ ${tags.length ? `<div class="tags">${tags.map(t => `<span>${esc(t.replace(/\b\w/
 export function rail(me, active) {
   const items = [
     ['/', 'Discover', 'compass'], ['/?sort=new', 'New Games', 'flame'], ['/?cat=multiplayer', 'Multiplayer', 'users'],
-    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], ['/hackathons', 'Hacka\u00adthons', 'star'], ['/studios', 'Studios', 'studio'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Publish', 'wand'],
+    [me ? `/u/${me.id}` : '/signin?next=/', 'My Library', 'library'], [me ? '/friends' : '/signin?next=/friends', 'Friends', 'users', me && me.requests], ['/hackathons', 'Hacka\u00adthons', 'star'], ['/studios', 'Studios', 'studio'], ['/shop', 'Diamond Shop', 'diamond'], ['/dev', 'Publish', 'wand'],
   ];
   return `<aside class="rail" aria-label="Sections">
-${items.map(([h, l, ic]) => `<a href="${esc(h)}"${h === active ? ' class="on" aria-current="page"' : ''}>${icon(ic)}<span>${l}</span></a>`).join('')}
+${items.map(([h, l, ic, n]) => `<a href="${esc(h)}"${h === active ? ' class="on" aria-current="page"' : ''}>${icon(ic)}<span>${l}</span>${n ? `<i class="nb" title="Friend requests">${n}</i>` : ''}</a>`).join('')}
 <a class="w3" href="${active === '/' ? '' : '/'}#web3">${icon('link')}<span>WEB3<br>ARCADE</span></a>
 </aside>`;
 }

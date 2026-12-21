@@ -148,6 +148,12 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS match_invites_from ON match_invites(from_id, game, created_at)`,
   // Who is in a game right now (Find players, friends online).
   `CREATE INDEX IF NOT EXISTS plays_live ON plays(game, last_at)`,
+  // Players who played a match together (rg.friends.met; src/social.js). One row per pair (a < b) and game.
+  `CREATE TABLE IF NOT EXISTS encounters (a TEXT NOT NULL, b TEXT NOT NULL, game TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 1, at INTEGER NOT NULL, PRIMARY KEY (a, b, game))`,
+  `CREATE INDEX IF NOT EXISTS encounters_b ON encounters(b, at)`,
+  `CREATE INDEX IF NOT EXISTS encounters_a ON encounters(a, at)`,
+  // Friend suggestions the player dismissed.
+  `CREATE TABLE IF NOT EXISTS friend_hides (player_id TEXT NOT NULL, hidden_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (player_id, hidden_id))`,
   `CREATE TABLE IF NOT EXISTS submits (game TEXT NOT NULL, player_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (game, player_id))`,
 ];
 

@@ -241,3 +241,20 @@ dialog.fb{width:min(520px,calc(100vw - 32px))}
 .lfg{display:grid;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.lfg h4{margin:0}
 .lfg select{padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text)}
 .chk{display:flex;gap:6px;align-items:center}
+/* Steam-style profile (src/pages.js profilePage, src/social.js) */
+.pstatus{font-size:13px;margin-top:6px}.pstatus.on{color:var(--good)}.pstatus.on a{color:var(--good)}
+.pstats{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 4px}
+.pstat{flex:1 1 110px;display:flex;flex-direction:column;gap:2px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);color:inherit;text-decoration:none}
+.pstat b{font-size:22px}.pstat span{color:var(--dim);font-size:13px}a.pstat:hover{border-color:var(--violet)}
+.mostp{display:flex;gap:16px;align-items:center;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);color:inherit;text-decoration:none}
+.mostp:hover{border-color:var(--violet)}.mostp img,.mostp-art{width:min(260px,40%);aspect-ratio:16/9;object-fit:cover;border-radius:12px;flex:none}
+.mostp div{display:flex;flex-direction:column;gap:4px;min-width:0}.mostp b{font-size:20px}
+.glist{list-style:none;padding:0;margin:8px 0;display:grid;gap:8px}
+.glist li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);flex-wrap:wrap}
+.glist a{display:flex;align-items:center;gap:12px;color:inherit;text-decoration:none;min-width:0}.glist a span{display:flex;flex-direction:column}
+.gthumb{width:72px;height:40px;object-fit:cover;border-radius:8px;flex:none;display:inline-grid;place-items:center;font-weight:700}
+.ftiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.ftile{display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:inherit;text-decoration:none;min-width:0}
+.ftile:hover{border-color:var(--violet)}.ftile span{display:flex;flex-direction:column;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ftile .av img{width:32px;height:32px;border-radius:50%}.ftile.on small{color:var(--good)}
+.flist .who>img{border-radius:50%;flex:none}.find{margin-top:12px}

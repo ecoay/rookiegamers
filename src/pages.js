@@ -16,6 +16,7 @@ import { canonical, ldJSON, GA4_HEAD } from './seo/site.js';
 import { SHOWN, EARN, iconURI, ownedIcons, claimEarned, canPick, PLAY_GEMS } from './icons.js';
 import { FRAMES, FRAME_EARN, ownedFrames, claimFrames, progress, MILESTONES, hallTrophies } from './frames.js';
 import { friendState, listFriends, incomingRequests, gameLevel } from './friends.js';
+import { profileStats, mutualFriends, nowPlaying, suggestFriends, recentlyPlayedWith } from './social.js';
 import { FOOTER_LINKS, NEW_PAGES, DEV_JSONLD, DOCS_JSONLD, HALL_OF_FAME_JSONLD, PLAY_PAGES } from './seo/copy.js';
 import { gameImage, playJSONLD, DEFAULT_OG_IMAGE } from './seo/dynamic.js';
 import { getBotId, twitchProfiles } from './twitch-bot.js';
@@ -408,11 +409,13 @@ const r=await fetch(b.dataset.pick!==undefined?'/api/shop/pick':'/api/shop/equip
 if(r.ok){location.reload();return}b.disabled=false;const j=await r.json().catch(()=>({}));const m=document.getElementById('invMsg');m.innerHTML='<div class="note err"></div>';m.firstChild.textContent=j.error||'That didn\\'t work.'});`;
 
 // Friends on your own profile: requests waiting on you, then your friends list.
-function friendsHTML(friends, requests) {
-  const who = f => `<a class="who" href="/u/${esc(f.id)}">${avatar(f)}<span>${esc(f.name)}<small class="muted">Lv ${f.level}</small></span></a>`;
+function friendsHTML(friends, requests, live = {}) {
+  const who = f => `<a class="who" href="/u/${esc(f.id)}">${avatar(f)}<span>${esc(f.name)}<small class="muted">${live[f.id] ? `<span class="pstatus on">Playing ${esc(live[f.id].title)}</span>` : `Lv ${f.level}`}</small></span></a>`;
+  friends = [...friends.filter(f => live[f.id]), ...friends.filter(f => !live[f.id])];
   return `<section id="friends" class="friends"><h2>Friends <span class="muted">${friends.length}</span></h2>
 ${requests.length ? `<div class="panel"><h3>Friend requests</h3><ul class="flist">${requests.map(f => `<li>${who(f)}<span><button class="btn small" data-friend="${esc(f.id)}" data-act="accept">Accept</button> <button class="btn ghost small" data-friend="${esc(f.id)}" data-act="remove">Decline</button></span></li>`).join('')}</ul></div>` : ''}
 ${friends.length ? `<ul class="flist">${friends.map(f => `<li>${who(f)}<button class="btn ghost small" data-friend="${esc(f.id)}" data-act="remove" data-confirm="Remove ${esc(f.name)} from your friends?">Remove</button></li>`).join('')}</ul>` : '<p class="muted">No friends yet. Send your invite link below: anyone who joins through it becomes your friend straight away. You can also add players from their profile.</p>'}
+<div class="find"><input id="findQ" type="text" placeholder="Find players by name or profile link" aria-label="Find players by name or profile link" autocomplete="off"><ul class="flist" id="findOut"></ul></div>
 <div id="friendMsg"></div></section>`;
 }
 
@@ -428,18 +431,61 @@ const FRIENDS_JS = `document.addEventListener('click',async e=>{const b=e.target
 const r=await fetch('/api/friends',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({player:b.dataset.friend,action:b.dataset.act})});
 if(r.ok){location.reload();return}b.disabled=false;const j=await r.json().catch(()=>({}));const m=document.getElementById('friendMsg');if(m){m.innerHTML='<div class="note err"></div>';m.firstChild.textContent=j.error||'That didn\\'t work.'}});`;
 
+// Steam-style profile pieces (src/social.js).
+const hrs = m => m >= 60 ? `${(m / 60).toFixed(m >= 600 ? 0 : 1)} hrs` : `${Math.max(1, m)} min`;
+function sinceText(t, n = Date.now()) {
+  if (!t) return '';
+  const s = Math.max(0, (n - t) / 1000);
+  return s < 3600 ? `${Math.max(1, Math.floor(s / 60))} min ago` : s < 86400 ? `${Math.floor(s / 3600)} hr ago` : s < 30 * 86400 ? `${Math.floor(s / 86400)} day${Math.floor(s / 86400) === 1 ? '' : 's'} ago` : new Date(t).toISOString().slice(0, 10);
+}
+const gameThumb = g => g.cover ? `<img class="gthumb" src="${esc(g.cover)}" alt="" loading="lazy">` : `<span class="gthumb" style="background:${esc(g.color || 'var(--panel2)')}">${esc((g.title || '?').charAt(0))}</span>`;
+function statusLine(st) {
+  if (st.nowPlaying) return `<div class="pstatus on">Playing <a href="/play/${esc(st.nowPlaying.slug)}">${esc(st.nowPlaying.title)}</a></div>`;
+  if (st.online) return '<div class="pstatus on">Online</div>';
+  return st.lastSeen ? `<div class="pstatus muted">Last online ${sinceText(st.lastSeen)}</div>` : '';
+}
+function statStrip(st, lv) {
+  const cell = (n, l, href) => `<${href ? `a href="${href}"` : 'div'} class="pstat"><b>${n}</b><span>${l}</span></${href ? 'a' : 'div'}>`;
+  return `<div class="pstats">${cell(lv, 'Level')}${cell(hrs(st.totalMinutes).replace(' hrs', '').replace(' min', 'm'), st.totalMinutes >= 60 ? 'Hours played' : 'Played')}${cell(st.gameCount, st.gameCount === 1 ? 'Game' : 'Games', '#games')}${cell(st.friendCount, st.friendCount === 1 ? 'Friend' : 'Friends', '#friends')}${st.hallCount ? cell(st.hallCount, 'Hall of Fame') : ''}</div>`;
+}
+function mostPlayedHTML(g) {
+  if (!g) return '';
+  return `<h2>Most played</h2><a class="mostp" href="/play/${esc(g.slug)}">${g.cover ? `<img src="${esc(g.cover)}" alt="" loading="lazy">` : `<span class="mostp-art" style="background:${esc(g.color || 'var(--panel2)')}"></span>`}
+<div><b>${esc(g.title)}</b><span>${hrs(g.minutes)} on record</span>${g.gameLevel ? `<span>Game level ${g.gameLevel}</span>` : ''}${g.best != null ? `<span>Best ${Number(g.best).toLocaleString('en-US')}</span>` : ''}<span class="muted">Last played ${sinceText(g.lastPlayed)}</span></div></a>`;
+}
+function recentHTML(st) {
+  if (!st.recent.length) return '';
+  return `<h2>Recent activity <span class="muted">${hrs(st.recentMinutes)} past 2 weeks</span></h2><ul class="glist">${st.recent.slice(0, 5).map(g => `<li><a href="/play/${esc(g.slug)}">${gameThumb(g)}<span><b>${esc(g.title)}</b><small class="muted">${hrs(g.minutes)} on record · last played ${sinceText(g.lastPlayed)}</small></span></a><span class="muted">${hrs(g.recentMinutes)} past 2 weeks</span></li>`).join('')}</ul>`;
+}
+function friendTiles(list, live) {
+  return `<div class="ftiles">${list.map(f => `<a class="ftile${live[f.id] ? ' on' : ''}" href="/u/${esc(f.id)}" title="${esc(f.name)}">${avatar(f)}<span>${esc(f.name)}<small class="muted">${live[f.id] ? `Playing ${esc(live[f.id].title)}` : `Lv ${f.level}`}</small></span></a>`).join('')}</div>`;
+}
+function suggestHTML(list) {
+  if (!list.length) return '';
+  return `<section id="suggested" class="panel" style="margin-top:16px"><h3 style="margin-top:0">People you may know</h3><ul class="flist">${list.map(f => `<li><a class="who" href="/u/${esc(f.id)}">${avatar(f)}<span>${esc(f.name)}<small class="muted">${esc(f.reasons.slice(0, 2).join(' · ') || `Lv ${f.level}`)}</small></span></a><span><button class="btn small" data-friend="${esc(f.id)}" data-act="add">Add friend</button> <button class="btn ghost small" data-hide="${esc(f.id)}" aria-label="Don't suggest ${esc(f.name)}">Hide</button></span></li>`).join('')}</ul></section>`;
+}
+function recentWithHTML(list) {
+  if (!list.length) return '';
+  return `<h2>Recently played with</h2><ul class="flist">${list.map(f => `<li><a class="who" href="/u/${esc(f.id)}">${avatar(f)}<span>${esc(f.name)}<small class="muted">${esc(f.game.title)} · ${sinceText(f.metAt)}</small></span></a>${f.state === 'friends' ? '<span class="muted">Friends</span>' : f.state === 'sent' ? '<span class="muted">Requested</span>' : `<button class="btn small" data-friend="${esc(f.id)}" data-act="${f.state === 'received' ? 'accept' : 'add'}">${f.state === 'received' ? 'Accept' : 'Add friend'}</button>`}</li>`).join('')}</ul>`;
+}
+const FIND_JS = `const fq=document.getElementById('findQ');if(fq){let ft;fq.oninput=()=>{clearTimeout(ft);ft=setTimeout(async()=>{const out=document.getElementById('findOut');out.innerHTML='';const q=fq.value.trim();if(q.length<2)return;const r=await fetch('/api/friends/search?q='+encodeURIComponent(q));const j=await r.json().catch(()=>({players:[]}));
+if(!(j.players||[]).length){out.innerHTML='<li class="muted">No players found.</li>';return}for(const p of j.players){const li=document.createElement('li');const a=document.createElement('a');a.className='who';a.href='/u/'+p.id;const im=document.createElement('img');im.src=p.avatar;im.alt='';im.width=32;im.height=32;const sp=document.createElement('span');sp.textContent=p.name;const sm=document.createElement('small');sm.className='muted';sm.textContent=p.nowPlaying?'Playing '+p.nowPlaying.title:'Lv '+p.level;sp.appendChild(sm);a.append(im,sp);li.appendChild(a);
+if(p.state==='none'||p.state==='received'){const b=document.createElement('button');b.className='btn small';b.dataset.friend=p.id;b.dataset.act=p.state==='received'?'accept':'add';b.textContent=p.state==='received'?'Accept':'Add friend';li.appendChild(b)}else{const s=document.createElement('span');s.className='muted';s.textContent=p.state==='friends'?'Friends':'Requested';li.appendChild(s)}out.appendChild(li)}},250)}}
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-hide]');if(!b)return;b.disabled=true;const r=await fetch('/api/friends/hide',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({player:b.dataset.hide})});if(r.ok)b.closest('li').remove();else b.disabled=false});`;
+
 async function profilePage(DB, req, env, id) {
   const me = await viewer(DB, req);
   const p = await getPlayer(DB, id);
   if (!p) return notFound(me, 'No player here.');
   const pub = publicPlayer(p);
   const lv = pub.level, floor = 50 * lv * (lv - 1), next = 50 * (lv + 1) * lv;
-  const [games, titles] = await Promise.all([
+  const [games, titles, st] = await Promise.all([
     DB.prepare(`SELECT g.slug, g.title, g.score_label, g.score_order, SUM(pl.ms) AS ms, MAX(pl.started_at) AS last,
       (SELECT score FROM scores s WHERE s.game = g.slug AND s.month = 'all' AND s.player_id = ?) AS best,
       (SELECT xp FROM game_xp x WHERE x.game = g.slug AND x.player_id = ?) AS gxp
-      FROM plays pl JOIN games g ON g.slug = pl.game WHERE pl.player_id = ? GROUP BY g.slug ORDER BY last DESC`).bind(id, id, id).all(),
+      FROM plays pl JOIN games g ON g.slug = pl.game WHERE pl.player_id = ? GROUP BY g.slug ORDER BY ms DESC`).bind(id, id, id).all(),
     DB.prepare('SELECT title FROM titles WHERE player_id = ? ORDER BY at DESC').bind(id).all(),
+    profileStats(DB, id),
   ]);
   const mine = me && me.id === id;
   const growth = mine ? await myGrowth(DB, env, p) : '';
@@ -448,25 +494,39 @@ async function profilePage(DB, req, env, id) {
   const hall = await hallTrophies(DB, id);
   const trophies = trophyCase(hall, g, mine);
   const inventory = mine ? await inventoryHTML(DB, p, pub, trophies) : '';
-  const friends = mine ? friendsHTML(await listFriends(DB, id), await incomingRequests(DB, id)) : '';
+  const allFriends = await listFriends(DB, id);
+  const live = await nowPlaying(DB, allFriends.map(f => f.id));
+  const friends = mine ? friendsHTML(allFriends, await incomingRequests(DB, id), live) : '';
   const fbtn = me && !mine ? friendButton(id, await friendState(DB, me.id, id)) : '';
+  const mutual = me && !mine ? await mutualFriends(DB, me.id, id, 8) : { count: 0, players: [] };
+  const suggested = mine ? suggestHTML(await suggestFriends(DB, id, { limit: 8 })) : '';
+  const recentWith = mine ? recentWithHTML(await recentlyPlayedWith(DB, id, { limit: 8 })) : '';
+  // Someone else's profile: their friends, mutual friends first (Steam shows friends publicly).
+  const mutualIds = new Set(mutual.players.map(f => f.id));
+  const theirFriends = mine ? '' : allFriends.length ? `<section id="friends"><h2>Friends <span class="muted">${allFriends.length}${mutual.count ? ` · ${mutual.count} mutual` : ''}</span></h2>${friendTiles([...allFriends.filter(f => mutualIds.has(f.id)), ...allFriends.filter(f => !mutualIds.has(f.id))].slice(0, 12), live)}</section>` : '';
   const anyLevel = games.results.some(r => r.gxp);
   const onStudios = await playerStudios(DB, id);
   const body = `<div class="prof">${mine ? `<a href="#inventory" title="Change your icon and frame">${avatar(pub)}</a>` : avatar(pub)}<div><h1 style="margin:0">${esc(pub.name)}</h1>${pub.title ? `<div style="color:var(--violet);font-weight:600">${esc(pub.title)}</div>` : ''}
-<div class="muted">Level ${lv} · ${pub.xp.toLocaleString('en-US')} XP</div><div class="xp" style="margin-top:6px"><i style="width:${Math.min(100, Math.round((pub.xp - floor) / Math.max(1, next - floor) * 100))}%"></i></div>${fbtn ? `<div style="margin-top:10px">${fbtn}</div><div id="friendMsg"></div>` : ''}</div></div>
+<div class="muted">Level ${lv} · ${pub.xp.toLocaleString('en-US')} XP</div><div class="xp" style="margin-top:6px"><i style="width:${Math.min(100, Math.round((pub.xp - floor) / Math.max(1, next - floor) * 100))}%"></i></div>${statusLine(st)}${mutual.count ? `<div class="muted" style="margin-top:4px">${mutual.count} mutual friend${mutual.count === 1 ? '' : 's'}</div>` : ''}${fbtn ? `<div style="margin-top:10px">${fbtn}</div><div id="friendMsg"></div>` : ''}</div></div>
+${statStrip(st, lv)}
+${mostPlayedHTML(st.mostPlayed)}
+${recentHTML(st)}
 ${inventory}
 ${friends}
+${suggested}
+${recentWith}
+${theirFriends}
 ${mine ? `<h2>Your profile</h2><form class="form" id="profForm"><input name="name" maxlength="18" value="${esc(pub.name)}" aria-label="Display name">
 ${titles.results.length ? `<select name="title" style="padding:10px;border-radius:12px;background:var(--panel2);color:var(--text);border:1px solid var(--line)"><option value="">No title</option>${titles.results.map(t => `<option${t.title === pub.title ? ' selected' : ''}>${esc(t.title)}</option>`).join('')}</select>` : ''}
 <label class="chk muted"><input type="checkbox" name="discoverable"${p.discoverable === 0 ? '' : ' checked'}> Show me in Find players on multiplayer games (friends always see you)</label>
 <div style="display:flex;gap:8px"><button class="btn" type="submit">Save</button><button class="btn ghost" type="button" id="signOut">Sign out</button></div><div id="profMsg"></div></form>${growth}
 <details class="danger" style="margin-top:28px"><summary class="muted">Delete my account</summary><p class="muted">This removes your profile, linked sign-ins, scores, gems and play history for good. See <a href="/data-deletion">data deletion</a>.</p>
 <form class="form" id="delForm"><input name="confirm" placeholder="Type DELETE" aria-label="Type DELETE to confirm" autocomplete="off"><button class="btn ghost" type="submit">Delete my account</button><div id="delMsg"></div></form></details>` : ''}
-<h2>Games played</h2>${games.results.length ? `<table class="t"><tr><th>Game</th>${anyLevel ? '<th>Level</th>' : ''}<th>Best</th><th>Played</th></tr>${games.results.map(r => `<tr><td><a href="/play/${esc(r.slug)}">${esc(r.title)}</a></td>${anyLevel ? `<td>${r.gxp ? gameLevel(r.gxp).level : '<span class="muted">-</span>'}</td>` : ''}<td>${r.best == null ? '<span class="muted">-</span>' : `${r.best.toLocaleString('en-US')} <span class="muted">${esc(r.score_label.toLowerCase())}</span>`}</td><td>${Math.max(1, Math.round(r.ms / 60000))} min</td></tr>`).join('')}</table>` : '<p class="muted">No games yet.</p>'}
+<h2 id="games">Games played <span class="muted">${games.results.length}</span></h2>${games.results.length ? `<table class="t"><tr><th>Game</th>${anyLevel ? '<th>Level</th>' : ''}<th>Best</th><th>Played</th></tr>${games.results.map(r => `<tr><td><a href="/play/${esc(r.slug)}">${esc(r.title)}</a></td>${anyLevel ? `<td>${r.gxp ? gameLevel(r.gxp).level : '<span class="muted">-</span>'}</td>` : ''}<td>${r.best == null ? '<span class="muted">-</span>' : `${r.best.toLocaleString('en-US')} <span class="muted">${esc(r.score_label.toLowerCase())}</span>`}</td><td>${hrs(Math.round(r.ms / 60000))}</td></tr>`).join('')}</table>` : '<p class="muted">No games yet.</p>'}
 ${onStudios.length ? `<h2>Studios</h2><div class="steam">${onStudios.map(st => `<div class="smem"><a href="/studio/${esc(st.slug)}">${studioLogo(st)}<b>${esc(st.name)}</b></a>${st.role ? `<span>${esc(st.role)}</span>` : ''}${mine ? `<button class="btn ghost small" type="button" data-leave="${esc(st.slug)}">Leave team</button>` : ''}</div>`).join('')}</div>` : ''}
 ${mine ? '' : `<h2>Trophies</h2>${trophies}`}
 ${titles.results.length ? `<h2>Titles</h2><ul>${titles.results.map(t => `<li>${esc(t.title)}</li>`).join('')}</ul>` : ''}`;
-  const script = mine ? `<script>${INVENTORY_JS}${FRIENDS_JS}
+  const script = mine ? `<script>${INVENTORY_JS}${FRIENDS_JS}${FIND_JS}
 document.getElementById('profForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/me',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:f.get('name'),title:f.has('title')?f.get('title'):undefined,discoverable:f.has('discoverable')})});document.getElementById('profMsg').innerHTML=r.ok?'<div class="note ok">Saved.</div>':'<div class="note err">Couldn\\'t save.</div>';if(r.ok)setTimeout(()=>location.reload(),500)};
 document.getElementById('delForm').onsubmit=async e=>{e.preventDefault();const c=new FormData(e.target).get('confirm');const r=await fetch('/api/me/delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({confirm:c})});const j=await r.json().catch(()=>({}));if(r.ok){location.href='/data-deletion?done=1';return}document.getElementById('delMsg').innerHTML='<div class="note err"></div>';document.getElementById('delMsg').firstChild.textContent=j.error||'Could not delete.'};
 document.querySelectorAll('[data-leave]').forEach(b=>b.onclick=async()=>{if(!confirm('Leave this studio\'s team?'))return;const r=await fetch('/api/studios/leave',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({studio:b.dataset.leave})});if(r.ok)location.reload()});

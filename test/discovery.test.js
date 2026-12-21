@@ -121,3 +121,45 @@ test('SDK endpoints, profile page, and account deletion', async () => {
   assert.equal((await DB.prepare('SELECT COUNT(*) AS n FROM encounters').first()).n, 0);
   assert.equal((await DB.prepare('SELECT COUNT(*) AS n FROM friend_hides').first()).n, 0);
 });
+
+test('friends hub: presence groups, sent requests, activity feed, nav badge, browsing counts as online', async () => {
+  const DB = await setup();
+  const t = Date.now();
+  await befriend(DB, A, B); await befriend(DB, A, C); await befriend(DB, B, D);
+  await play(DB, B, 30 * 60000);                                  // B in a game now
+  await DB.prepare('UPDATE players SET seen_at = ? WHERE id = ?').bind(t, C).run(); // C browsing
+  await friendAction(DB, A, E, 'add');                             // A asked E
+  await friendAction(DB, F, A, 'add');                             // F asked A
+  await DB.prepare("INSERT INTO reviews (game, player_id, score, text, created_at, updated_at) VALUES (?, ?, 9, '', ?, ?)").bind(GAME, C, t, t).run();
+  const g = await social.friendsPresence(DB, A);
+  assert.deepEqual([g.inGame.map(f => f.name), g.online.map(f => f.name), g.offline.length], [['Bo'], ['Cy'], 0]);
+  assert.deepEqual((await social.sentRequests(DB, A)).map(f => f.name), ['Ed']);
+  assert.equal(await social.requestCount(DB, A), 1);
+  const feed = await social.friendActivity(DB, A);
+  const kinds = feed.map(i => `${i.player.name}:${i.kind}`);
+  for (const k of ['Bo:played', 'Cy:rated', 'Bo:friended']) assert.ok(kinds.includes(k), k);
+  assert.equal(feed.find(i => i.kind === 'friended').other.name, 'Di');
+  // The page and the nav.
+  const sid = 'tok-a-0123456789abcdefghijk';
+  await DB.prepare('INSERT INTO sessions (token, player_id, created_at) VALUES (?, ?, ?)').bind(await sha256(sid), A, t).run();
+  const url = new URL('https://rookiegamers.com/friends');
+  const res = await page(url.pathname, url, { ...env, ASSETS: { fetch: async () => new Response('', { status: 404 }) } }, DB, new Request(url, { headers: { cookie: `rg_sid=${sid}` } }));
+  const h = await res.text();
+  for (const bit of ['Friend requests', 'In game', 'Playing Duel', 'Online', 'Sent requests (1)', 'Friend activity', 'rated', 'is now friends with', 'href="/friends" aria-current="page">Friends <span class="badge"']) assert.ok(h.includes(bit), bit);
+  assert.ok((await DB.prepare('SELECT seen_at FROM players WHERE id = ?').bind(A).first()).seen_at > t - 1000, 'viewing a page marks the player online');
+  const out = await page(url.pathname, url, env, DB, new Request(url));
+  assert.equal(out.status, 302);
+});
+
+test('public profiles show SceneSpot but no other linked social accounts', async () => {
+  const DB = await setup();
+  const t = Date.now();
+  await DB.prepare("INSERT INTO identities (provider, subject, player_id, profile, created_at) VALUES ('scenespot', 's1', ?, ?, ?), ('x', 'x1', ?, ?, ?)").bind(B, JSON.stringify({ handle: 'bo_spot' }), t, B, JSON.stringify({ handle: 'bo_on_x' }), t).run();
+  const url = new URL('https://rookiegamers.com/u/' + B);
+  const h = await (await page(url.pathname, url, { ...env, ASSETS: { fetch: async () => new Response('', { status: 404 }) } }, DB, new Request(url))).text();
+  assert.ok(h.includes('SceneSpot · @bo_spot'));
+  assert.ok(!h.includes('bo_on_x'));
+  const pr = await social.profileFor(DB, B);
+  assert.deepEqual(pr.scenespot, { linked: true, handle: 'bo_spot' });
+  assert.ok(!JSON.stringify(pr).includes('bo_on_x'));
+});

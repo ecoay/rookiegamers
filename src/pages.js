@@ -16,7 +16,7 @@ import { canonical, ldJSON, GA4_HEAD } from './seo/site.js';
 import { SHOWN, EARN, iconURI, ownedIcons, claimEarned, canPick, PLAY_GEMS } from './icons.js';
 import { FRAMES, FRAME_EARN, ownedFrames, claimFrames, progress, MILESTONES, hallTrophies } from './frames.js';
 import { friendState, listFriends, incomingRequests, gameLevel } from './friends.js';
-import { profileStats, mutualFriends, nowPlaying, suggestFriends, recentlyPlayedWith } from './social.js';
+import { profileStats, mutualFriends, nowPlaying, suggestFriends, recentlyPlayedWith, sentRequests, friendsPresence, friendActivity, requestCount, scenespotOf } from './social.js';
 import { FOOTER_LINKS, NEW_PAGES, DEV_JSONLD, DOCS_JSONLD, HALL_OF_FAME_JSONLD, PLAY_PAGES } from './seo/copy.js';
 import { gameImage, playJSONLD, DEFAULT_OG_IMAGE } from './seo/dynamic.js';
 import { getBotId, twitchProfiles } from './twitch-bot.js';
@@ -49,7 +49,7 @@ ${canonicalPath ? `<meta property="og:url" content="${esc(canonical(canonicalPat
 <meta name="twitter:title" content="${esc(ogTitle)}"><meta name="twitter:description" content="${esc(ogDesc)}">
 <link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32"><link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="stylesheet" href="/site.css">${(jsonld || []).map(block => `<script type="application/ld+json">${ldJSON(block)}</script>`).join('')}</head><body>
 <a class="skip" href="#main">Skip to content</a><header class="top"><div class="wrap"><a class="logo" href="/"><img src="/brand/rg-mark-64.png" width="30" height="30" alt="">RookieGamers</a>
-<nav class="main">${nav.map(([h, l]) => `<a href="${h}"${active === h ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</nav>
+<nav class="main">${nav.map(([h, l]) => `<a href="${h}"${active === h ? ' aria-current="page"' : ''}>${l}</a>`).join('')}${me ? `<a href="/friends"${active === '/friends' ? ' aria-current="page"' : ''}>Friends${me.requests ? ` <span class="badge" title="Friend requests">${me.requests}</span>` : ''}</a>` : ''}</nav>
 ${me ? `<a class="me" href="/u/${esc(me.id)}#inventory" title="Your profile and inventory">${avatar(me)}${esc(me.name)} <span class="muted">Lv ${me.level}</span>${gemCount(me.gems)}</a>` : `<a class="btn small" href="/signin?next=${encodeURIComponent(active || '/')}" id="signinLink">Sign in</a>`}
 </div></header><main id="main"><div class="wrap">${body}</div></main>
 <footer class="foot"><div class="wrap"><span>RookieGamers</span>${FOOTER_LINKS.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}<span>Accounts are for players 13 and up.</span></div></footer>
@@ -58,7 +58,11 @@ ${scripts}</body></html>`;
 
 export async function viewer(DB, req) {
   const p = await sessionPlayerRow(DB, req);
-  return p ? { ...publicPlayer(p), gems: p.gems } : null;
+  if (!p) return null;
+  // Browsing the site counts as online for friends (checked every minute at most).
+  const t = Date.now();
+  if (t - (p.seen_at || 0) > 60000) await DB.prepare('UPDATE players SET seen_at = ? WHERE id = ?').bind(t, p.id).run();
+  return { ...publicPlayer(p), gems: p.gems, requests: await requestCount(DB, p.id) };
 }
 
 const initial = s => esc((s || '?').trim().charAt(0).toUpperCase());
@@ -353,7 +357,7 @@ async function myGrowth(DB, env, p) {
     DB.prepare('SELECT provider FROM identities WHERE player_id = ?').bind(p.id).all()]);
   const have = new Set(linked.results.map(r => r.provider));
   const invite = `${siteURL(env)}/?via=${p.id}`;
-  return `<h2>Gems ${gemCount(p.gems)}</h2>
+  return `<h2 id="gems">Gems ${gemCount(p.gems)}</h2>
 <p class="lede">Earn gems by bringing friends and linking your accounts. Gems unlock rewards across RookieGamers.</p>
 <div class="fame-grid"><div class="panel"><h3>Invite friends</h3><p class="muted">When a friend signs up through your link and plays for ${REFERRAL_PLAY_MS / 60000} minutes, you get ${GEMS.referrer} gems and they get ${GEMS.friend}.</p>
 <div class="copy"><input id="inviteUrl" readonly value="${esc(invite)}" aria-label="Your invite link"><button class="btn small" id="inviteCopy" type="button">Copy</button><button class="btn ghost small" id="inviteShare" type="button" hidden>Share</button></div>
@@ -412,7 +416,7 @@ if(r.ok){location.reload();return}b.disabled=false;const j=await r.json().catch(
 function friendsHTML(friends, requests, live = {}) {
   const who = f => `<a class="who" href="/u/${esc(f.id)}">${avatar(f)}<span>${esc(f.name)}<small class="muted">${live[f.id] ? `<span class="pstatus on">Playing ${esc(live[f.id].title)}</span>` : `Lv ${f.level}`}</small></span></a>`;
   friends = [...friends.filter(f => live[f.id]), ...friends.filter(f => !live[f.id])];
-  return `<section id="friends" class="friends"><h2>Friends <span class="muted">${friends.length}</span></h2>
+  return `<section id="friends" class="friends"><h2>Friends <span class="muted">${friends.length}</span> <a class="btn ghost small" href="/friends" style="vertical-align:middle">Friends hub</a></h2>
 ${requests.length ? `<div class="panel"><h3>Friend requests</h3><ul class="flist">${requests.map(f => `<li>${who(f)}<span><button class="btn small" data-friend="${esc(f.id)}" data-act="accept">Accept</button> <button class="btn ghost small" data-friend="${esc(f.id)}" data-act="remove">Decline</button></span></li>`).join('')}</ul></div>` : ''}
 ${friends.length ? `<ul class="flist">${friends.map(f => `<li>${who(f)}<button class="btn ghost small" data-friend="${esc(f.id)}" data-act="remove" data-confirm="Remove ${esc(f.name)} from your friends?">Remove</button></li>`).join('')}</ul>` : '<p class="muted">No friends yet. Send your invite link below: anyone who joins through it becomes your friend straight away. You can also add players from their profile.</p>'}
 <div class="find"><input id="findQ" type="text" placeholder="Find players by name or profile link" aria-label="Find players by name or profile link" autocomplete="off"><ul class="flist" id="findOut"></ul></div>
@@ -473,19 +477,57 @@ if(!(j.players||[]).length){out.innerHTML='<li class="muted">No players found.</
 if(p.state==='none'||p.state==='received'){const b=document.createElement('button');b.className='btn small';b.dataset.friend=p.id;b.dataset.act=p.state==='received'?'accept':'add';b.textContent=p.state==='received'?'Accept':'Add friend';li.appendChild(b)}else{const s=document.createElement('span');s.className='muted';s.textContent=p.state==='friends'?'Friends':'Requested';li.appendChild(s)}out.appendChild(li)}},250)}}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-hide]');if(!b)return;b.disabled=true;const r=await fetch('/api/friends/hide',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({player:b.dataset.hide})});if(r.ok)b.closest('li').remove();else b.disabled=false});`;
 
+// The friends hub, Steam style: requests, friends by presence, what friends did lately, and finding
+// new ones (search, People you may know, Recently played with). Same list as every game's rg.friends.
+const ACTIVITY_LINE = i => {
+  const g = i.game && i.game.title ? `<a href="/play/${esc(i.game.slug)}">${esc(i.game.title)}</a>` : '';
+  if (i.kind === 'played') return `played ${g} <span class="muted">· ${hrs(i.minutes)}</span>`;
+  if (i.kind === 'rated') return `rated ${g} <b>${i.score}/10</b>${i.score >= 7 ? ' <span class="muted">GG</span>' : ''}`;
+  if (i.kind === 'title') return `earned the title <b>${esc(i.title)}</b>`;
+  if (i.kind === 'friended') return `is now friends with <a href="/u/${esc(i.other.id)}">${esc(i.other.name)}</a>`;
+  return '';
+};
+async function friendsPage(DB, req, env) {
+  const me = await viewer(DB, req);
+  if (!me) return Response.redirect(new URL('/signin?next=/friends', req.url).toString(), 302);
+  const [groups, requests, sent, activity, suggested, recent] = await Promise.all([
+    friendsPresence(DB, me.id), incomingRequests(DB, me.id), sentRequests(DB, me.id),
+    friendActivity(DB, me.id), suggestFriends(DB, me.id, { limit: 10 }), recentlyPlayedWith(DB, me.id, { limit: 10 }),
+  ]);
+  const who = (f, sub, live) => `<a class="who" href="/u/${esc(f.id)}">${avatar(f)}<span>${esc(f.name)}<small class="${live ? 'pstatus on' : 'muted'}">${sub}</small></span></a>`;
+  const group = (title, list, sub, live) => list.length ? `<h3 class="fgroup">${title} <span class="muted">${list.length}</span></h3><ul class="flist">${list.map(f => `<li>${who(f, sub(f), live)}<span><a class="btn ghost small" href="/u/${esc(f.id)}">Profile</a> <button class="btn ghost small" data-friend="${esc(f.id)}" data-act="remove" data-confirm="Remove ${esc(f.name)} from your friends?">Remove</button></span></li>`).join('')}</ul>` : '';
+  const addBtn = f => f.state === 'friends' ? '<span class="muted">Friends</span>' : f.state === 'sent' ? '<span class="muted">Requested</span>' : `<button class="btn small" data-friend="${esc(f.id)}" data-act="${f.state === 'received' ? 'accept' : 'add'}">${f.state === 'received' ? 'Accept' : 'Add friend'}</button>`;
+  const body = `<div class="fhub"><div class="fmain">
+<h1 style="margin-bottom:4px">Friends</h1><p class="muted" style="margin-top:0">One friends list for every game on RookieGamers, on the portal and on games' own sites.</p>
+${requests.length ? `<section class="panel"><h3 style="margin-top:0">Friend requests <span class="badge">${requests.length}</span></h3><ul class="flist">${requests.map(f => `<li>${who(f, `Lv ${f.level}`)}<span><button class="btn small" data-friend="${esc(f.id)}" data-act="accept">Accept</button> <button class="btn ghost small" data-friend="${esc(f.id)}" data-act="remove">Decline</button></span></li>`).join('')}</ul></section>` : ''}
+<section id="list"><h2>Your friends <span class="muted">${groups.count}</span></h2>
+${groups.count ? group('In game', groups.inGame, f => `Playing ${esc(f.nowPlaying.title)}`, true) + group('Online', groups.online, () => 'Online', true) + group('Offline', groups.offline, f => f.lastSeen ? `Last online ${sinceText(f.lastSeen)}` : `Lv ${f.level}`) : '<p class="muted">No friends yet. Search below, add people you may know, or send your invite link: anyone who joins through it becomes your friend straight away.</p>'}
+${sent.length ? `<details class="fsent"><summary class="muted">Sent requests (${sent.length})</summary><ul class="flist">${sent.map(f => `<li>${who(f, `Asked ${sinceText(f.askedAt)}`)}<button class="btn ghost small" data-friend="${esc(f.id)}" data-act="remove">Cancel</button></li>`).join('')}</ul></details>` : ''}
+</section>
+<section id="activity"><h2>Friend activity <span class="muted">past week</span></h2>${activity.length ? `<ul class="feed">${activity.map(i => `<li><a href="/u/${esc(i.player.id)}">${avatar(i.player)}</a><span><a href="/u/${esc(i.player.id)}"><b>${esc(i.player.name)}</b></a> ${ACTIVITY_LINE(i)}</span><time class="muted">${sinceText(i.at)}</time></li>`).join('')}</ul>` : '<p class="muted">Nothing yet this week. When friends play, rate games or earn titles, it shows here.</p>'}</section>
+</div><aside class="fside">
+<section class="panel"><h3 style="margin-top:0">Find players</h3><div class="find" style="margin-top:0"><input id="findQ" type="text" placeholder="Name or profile link" aria-label="Find players by name or profile link" autocomplete="off"><ul class="flist" id="findOut"></ul></div></section>
+${suggested.length ? `<section class="panel"><h3 style="margin-top:0">People you may know</h3><ul class="flist">${suggested.map(f => `<li>${who(f, esc(f.reasons.slice(0, 2).join(' · ') || `Lv ${f.level}`), f.online)}<span>${addBtn(f)} <button class="btn ghost small" data-hide="${esc(f.id)}" aria-label="Don't suggest ${esc(f.name)}">Hide</button></span></li>`).join('')}</ul></section>` : ''}
+${recent.length ? `<section class="panel"><h3 style="margin-top:0">Recently played with</h3><ul class="flist">${recent.map(f => `<li>${who(f, `${esc(f.game.title)} · ${sinceText(f.metAt)}`)}${addBtn(f)}</li>`).join('')}</ul></section>` : ''}
+<section class="panel"><h3 style="margin-top:0">Invite friends</h3><p class="muted" style="margin-top:0">Anyone who joins through your link becomes your friend, and you both get gems.</p><a class="btn small" href="/u/${esc(me.id)}#gems">Get your invite link</a></section>
+<div id="friendMsg"></div></aside></div>`;
+  return html(layout({ title: 'Friends', desc: 'Your RookieGamers friends, who is online and in game, and players you may know.', me, active: '/friends', body, scripts: `<script>${FRIENDS_JS}${FIND_JS}</script>`, robots: 'noindex' }));
+}
+
 async function profilePage(DB, req, env, id) {
   const me = await viewer(DB, req);
   const p = await getPlayer(DB, id);
   if (!p) return notFound(me, 'No player here.');
   const pub = publicPlayer(p);
   const lv = pub.level, floor = 50 * lv * (lv - 1), next = 50 * (lv + 1) * lv;
-  const [games, titles, st] = await Promise.all([
+  const [games, titles, st, ss] = await Promise.all([
     DB.prepare(`SELECT g.slug, g.title, g.score_label, g.score_order, SUM(pl.ms) AS ms, MAX(pl.started_at) AS last,
       (SELECT score FROM scores s WHERE s.game = g.slug AND s.month = 'all' AND s.player_id = ?) AS best,
       (SELECT xp FROM game_xp x WHERE x.game = g.slug AND x.player_id = ?) AS gxp
       FROM plays pl JOIN games g ON g.slug = pl.game WHERE pl.player_id = ? GROUP BY g.slug ORDER BY ms DESC`).bind(id, id, id).all(),
     DB.prepare('SELECT title FROM titles WHERE player_id = ? ORDER BY at DESC').bind(id).all(),
     profileStats(DB, id),
+    scenespotOf(DB, id),
   ]);
   const mine = me && me.id === id;
   const growth = mine ? await myGrowth(DB, env, p) : '';
@@ -507,7 +549,7 @@ async function profilePage(DB, req, env, id) {
   const anyLevel = games.results.some(r => r.gxp);
   const onStudios = await playerStudios(DB, id);
   const body = `<div class="prof">${mine ? `<a href="#inventory" title="Change your icon and frame">${avatar(pub)}</a>` : avatar(pub)}<div><h1 style="margin:0">${esc(pub.name)}</h1>${pub.title ? `<div style="color:var(--violet);font-weight:600">${esc(pub.title)}</div>` : ''}
-<div class="muted">Level ${lv} · ${pub.xp.toLocaleString('en-US')} XP</div><div class="xp" style="margin-top:6px"><i style="width:${Math.min(100, Math.round((pub.xp - floor) / Math.max(1, next - floor) * 100))}%"></i></div>${statusLine(st)}${mutual.count ? `<div class="muted" style="margin-top:4px">${mutual.count} mutual friend${mutual.count === 1 ? '' : 's'}</div>` : ''}${fbtn ? `<div style="margin-top:10px">${fbtn}</div><div id="friendMsg"></div>` : ''}</div></div>
+<div class="muted">Level ${lv} · ${pub.xp.toLocaleString('en-US')} XP</div><div class="xp" style="margin-top:6px"><i style="width:${Math.min(100, Math.round((pub.xp - floor) / Math.max(1, next - floor) * 100))}%"></i></div>${statusLine(st)}${ss ? `<div class="ssbadge" title="Linked SceneSpot account">SceneSpot${ss.handle ? ` · @${esc(ss.handle)}` : ' ✓'}</div>` : ''}${mutual.count ? `<div class="muted" style="margin-top:4px">${mutual.count} mutual friend${mutual.count === 1 ? '' : 's'}</div>` : ''}${fbtn ? `<div style="margin-top:10px">${fbtn}</div><div id="friendMsg"></div>` : ''}</div></div>
 ${statStrip(st, lv)}
 ${mostPlayedHTML(st.mostPlayed)}
 ${recentHTML(st)}
@@ -887,6 +929,7 @@ async function route(path, url, env, DB, req) {
   if (path === '/hall-of-fame') return hallOfFame(DB, req, env);
   if (path === '/studios' || path === '/studios/' || path === '/studio' || path === '/studio/') return studiosPage(DB, req, env);
   if (path === '/shop') return shopPage(DB, req, env);
+  if (path === '/friends' || path === '/friends/') return friendsPage(DB, req, env);
   if ((m = path.match(/^\/u\/(p[a-f0-9]{20})$/))) return profilePage(DB, req, env, m[1]);
   if (path === '/signin') return signinPage(DB, env, await viewer(DB, req), url);
   if (path === '/auth/done') return authDone();

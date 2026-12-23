@@ -5,6 +5,7 @@
 // here) with match invites between RookieGamers friends. Games reach all of it through the SDK.
 
 import { now, newId, cleanText, publicPlayer, getPlayer, DAY } from './db.js';
+import { edgeCache } from './cache.js';
 import { friendState } from './friends.js';
 
 /* ---------- Rookie Score: reviews ---------- */
@@ -205,8 +206,14 @@ const PLAYER_COLS = 'p.id, p.name, p.hue, p.icon, p.frame, p.xp, p.title, p.adul
 // players in the game right now, and regulars (most playtime in 30 days). Signed in, also friends
 // here, and each stranger's friend state and mutual friends. Players who turned off
 // "Show me in Find players" only appear to their friends, and only if they post that they're looking.
-export async function discover(DB, game, pid = null, { limit = 12 } = {}) {
-  const t = now(), lim = Math.min(30, Math.max(1, limit | 0));
+const DISCOVER_ANON_TTL = 30;
+export async function discover(DB, game, pid = null, { limit = 12 } = {}, ctx = null) {
+  const lim = Math.min(30, Math.max(1, limit | 0));
+  if (!pid) return edgeCache(DB, `discover:${game.slug}:${lim}`, DISCOVER_ANON_TTL, () => discoverFresh(DB, game, null, lim), ctx);
+  return discoverFresh(DB, game, pid, lim);
+}
+async function discoverFresh(DB, game, pid, lim) {
+  const t = now();
   const me = pid || '';
   const [looking, online, regulars] = await Promise.all([
     DB.prepare(`SELECT ${PLAYER_COLS}, l.note, l.room, l.until, l.at FROM lfg l JOIN players p ON p.id = l.player_id

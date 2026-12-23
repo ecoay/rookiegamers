@@ -25,13 +25,13 @@ export const FRAME_EARN = {
 };
 
 // What a player has done, for frames and trophies. One round trip of small counts.
-export async function progress(DB, p) {
+export async function progress(DB, p, known = null) {
   const [links, ss, refs, hall, games] = await Promise.all([
     DB.prepare("SELECT COUNT(*) AS n FROM identities WHERE player_id = ? AND provider != 'email'").bind(p.id).first(),
     DB.prepare("SELECT COUNT(*) AS n FROM identities WHERE player_id = ? AND provider = 'scenespot'").bind(p.id).first(),
     DB.prepare("SELECT COUNT(*) AS n FROM gems WHERE player_id = ? AND reason = 'referral'").bind(p.id).first(),
-    DB.prepare('SELECT COUNT(*) AS n FROM hall WHERE player_id = ?').bind(p.id).first(),
-    DB.prepare('SELECT COUNT(DISTINCT game) AS n FROM plays WHERE player_id = ?').bind(p.id).first(),
+    known && known.hall != null ? { n: known.hall } : DB.prepare('SELECT COUNT(*) AS n FROM hall WHERE player_id = ?').bind(p.id).first(),
+    known && known.games != null ? { n: known.games } : DB.prepare('SELECT COUNT(DISTINCT game) AS n FROM plays WHERE player_id = ?').bind(p.id).first(),
   ]);
   const lv = levelFor(p.xp);
   return { level: lv, links: links.n, scenespot: ss.n > 0, referrals: refs.n, hall: hall.n, games: games.n };

@@ -1,7 +1,7 @@
 import { getGame, playableGame, getPlayer, publicPlayer, avatarFor, gameView, monthKey, monthLabel, levelFor, safeJSON, coverSrc, sizedSrc } from './db.js';
 import { sessionPlayer, sessionPlayerRow, providers, safeNext, setCookie } from './auth.js';
 import { getShare, isBot, countShareClick, validVia, referralStats, gemHistory, GEMS, linkGems, VIA_COOKIE, SHARE_COOKIE, VIA_DAYS, REFERRAL_PLAY_MS } from './growth.js';
-import { frontPage, topScores, fame, sealIfDue } from './play.js';
+import { frontPage, engagement, topScores, fame, sealIfDue } from './play.js';
 import { developerEmail, TAGS_MESSAGE } from './dev.js';
 import { payoutStatus, SPLIT, PAYOUT_MIN_CENTS } from './money.js';
 import { isDeveloper, myGames, listKeys, siteURL, getStudio, studioView, listStudios, studioTeam, playerStudios, STUDIO_SLUG_RE, ownHosts, linkAllowed } from './dev.js';
@@ -86,8 +86,8 @@ function boardList(rows, label) {
 
 /* ---------- pages ---------- */
 
-async function home(DB, req, env) {
-  const [me, games, studios] = await Promise.all([viewer(DB, req), frontPage(DB), listStudios(DB, null, true)]);
+async function home(DB, req, env, ctx = null) {
+  const [me, games, studios] = await Promise.all([viewer(DB, req), frontPage(DB, ctx), listStudios(DB, null, true)]);
   const byStudio = Object.fromEntries(studios.map(st => [st.slug, st]));
   for (const g of games) g.studioInfo = byStudio[g.studio] || null;
   // Jump back in: the player's most recently played live games, newest first, with their time played.
@@ -155,13 +155,13 @@ const gameLoading = (g, f) => `<div class="gload" id="gameLoading" style="--c:${
 const signinDialog = g => `<dialog class="signin" id="signinDlg"><h3 style="margin-top:0">Sign in to save your scores</h3><p class="muted">One RookieGamers account works in every game.</p>${g.social_accounts ? `<p class="muted small">${SOCIAL_NOTE}</p>` : ''}
 <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="dlgGo" type="button">Sign in</button><button class="btn ghost" id="dlgNo" type="button">Keep playing as a guest</button></div></dialog>`;
 
-async function play(DB, req, env, url, slug) {
+async function play(DB, req, env, url, slug, ctx = null) {
   const [g, me] = await Promise.all([playableGame(DB, slug), viewer(DB, req)]);
   if (!g) return notFound(me, 'That game isn\'t here (yet).');
   const f = playFrame(env, g, url);
   if (!f) return notFound(me, 'This game is still being uploaded.');
   const { frame, ref } = f;
-  const [monthly, alltime, hall, others, studioRow] = await Promise.all([topScores(DB, g, monthKey(), 10), topScores(DB, g, 'all', 10), fame(DB, { game: g.slug, limit: 9 }), frontPage(DB), g.studio ? getStudio(DB, g.studio) : null]);
+  const [monthly, alltime, hall, others, studioRow] = await Promise.all([topScores(DB, g, monthKey(), 10, null, ctx), topScores(DB, g, 'all', 10, null, ctx), fame(DB, { game: g.slug, limit: 9 }), frontPage(DB, ctx), g.studio ? getStudio(DB, g.studio) : null]);
   const studio = studioRow && !studioRow.hidden_at ? studioView(studioRow) : null;
   const more = others.filter(o => o.slug !== g.slug).slice(0, 4);
   const v = gameView(g);
@@ -241,11 +241,11 @@ async function sharePage(DB, req, env, id) {
 // sites and its team. onDomain: served on the studio's own domain (like fishtart.com), where every
 // link points back at RookieGamers.
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
-export async function studioPage(DB, req, env, slug, { onDomain = false } = {}) {
+export async function studioPage(DB, req, env, slug, { onDomain = false, ctx = null } = {}) {
   const [row, me] = await Promise.all([getStudio(DB, slug), onDomain ? null : viewer(DB, req)]);
   if (!row || row.hidden_at) return notFound(me, 'No studio here.');
   const s = studioView(row);
-  const [all, team] = await Promise.all([frontPage(DB), studioTeam(DB, s.slug)]);
+  const [all, team] = await Promise.all([frontPage(DB, ctx), studioTeam(DB, s.slug)]);
   const games = all.filter(g => g.studio === s.slug);
   // Outside links and the website show only once the studio has a live game here, and only to
   // stores or its own approved site (src/dev.js linkAllowed).
@@ -269,8 +269,8 @@ ${team.length ? `<h2>Team</h2><div class="steam">${team.map(t => `<a class="smem
 
 // /studios: every studio, with its icon, bio, game count and covers. Sorted by plays in the last 30
 // days; Newest and A to Z sort in the browser. Studios with no live game yet are listed last.
-async function studiosPage(DB, req, env) {
-  const [me, games, rows] = await Promise.all([viewer(DB, req), frontPage(DB), DB.prepare('SELECT * FROM studios').all()]);
+async function studiosPage(DB, req, env, ctx = null) {
+  const [me, games, rows] = await Promise.all([viewer(DB, req), frontPage(DB, ctx), DB.prepare('SELECT * FROM studios').all()]);
   const list = rows.results.filter(r => !r.hidden_at).map(r => {
     const st = studioView(r), mine = games.filter(g => g.studio === st.slug);
     return { ...st, created: r.created_at || 0, games: mine, plays: mine.reduce((n, g) => n + (g.stats?.plays || 0), 0) };
@@ -520,18 +520,14 @@ async function profilePage(DB, req, env, id) {
   if (!p) return notFound(me, 'No player here.');
   const pub = publicPlayer(p);
   const lv = pub.level, floor = 50 * lv * (lv - 1), next = 50 * (lv + 1) * lv;
-  const [games, titles, st, ss] = await Promise.all([
-    DB.prepare(`SELECT g.slug, g.title, g.score_label, g.score_order, SUM(pl.ms) AS ms, MAX(pl.started_at) AS last,
-      (SELECT score FROM scores s WHERE s.game = g.slug AND s.month = 'all' AND s.player_id = ?) AS best,
-      (SELECT xp FROM game_xp x WHERE x.game = g.slug AND x.player_id = ?) AS gxp
-      FROM plays pl JOIN games g ON g.slug = pl.game WHERE pl.player_id = ? GROUP BY g.slug ORDER BY ms DESC`).bind(id, id, id).all(),
+  const [titles, st, ss] = await Promise.all([
     DB.prepare('SELECT title FROM titles WHERE player_id = ? ORDER BY at DESC').bind(id).all(),
     profileStats(DB, id),
     scenespotOf(DB, id),
   ]);
   const mine = me && me.id === id;
   const growth = mine ? await myGrowth(DB, env, p) : '';
-  const g = await progress(DB, p);
+  const g = await progress(DB, p, { hall: st.hallCount, games: st.gameCount });
   if (mine) { await claimEarned(DB, p); await claimFrames(DB, p, g); }
   const hall = await hallTrophies(DB, id);
   const trophies = trophyCase(hall, g, mine);
@@ -546,7 +542,7 @@ async function profilePage(DB, req, env, id) {
   // Someone else's profile: their friends, mutual friends first (Steam shows friends publicly).
   const mutualIds = new Set(mutual.players.map(f => f.id));
   const theirFriends = mine ? '' : allFriends.length ? `<section id="friends"><h2>Friends <span class="muted">${allFriends.length}${mutual.count ? ` · ${mutual.count} mutual` : ''}</span></h2>${friendTiles([...allFriends.filter(f => mutualIds.has(f.id)), ...allFriends.filter(f => !mutualIds.has(f.id))].slice(0, 12), live)}</section>` : '';
-  const anyLevel = games.results.some(r => r.gxp);
+  const anyLevel = st.games.some(r => r.gameLevel);
   const onStudios = await playerStudios(DB, id);
   const body = `<div class="prof">${mine ? `<a href="#inventory" title="Change your icon and frame">${avatar(pub)}</a>` : avatar(pub)}<div><h1 style="margin:0">${esc(pub.name)}</h1>${pub.title ? `<div style="color:var(--violet);font-weight:600">${esc(pub.title)}</div>` : ''}
 <div class="muted">Level ${lv} · ${pub.xp.toLocaleString('en-US')} XP</div><div class="xp" style="margin-top:6px"><i style="width:${Math.min(100, Math.round((pub.xp - floor) / Math.max(1, next - floor) * 100))}%"></i></div>${statusLine(st)}${ss ? `<div class="ssbadge" title="Linked SceneSpot account">SceneSpot${ss.handle ? ` · @${esc(ss.handle)}` : ' ✓'}</div>` : ''}${mutual.count ? `<div class="muted" style="margin-top:4px">${mutual.count} mutual friend${mutual.count === 1 ? '' : 's'}</div>` : ''}${fbtn ? `<div style="margin-top:10px">${fbtn}</div><div id="friendMsg"></div>` : ''}</div></div>
@@ -564,7 +560,7 @@ ${titles.results.length ? `<select name="title" style="padding:10px;border-radiu
 <div style="display:flex;gap:8px"><button class="btn" type="submit">Save</button><button class="btn ghost" type="button" id="signOut">Sign out</button></div><div id="profMsg"></div></form>${growth}
 <details class="danger" style="margin-top:28px"><summary class="muted">Delete my account</summary><p class="muted">This removes your profile, linked sign-ins, scores, gems and play history for good. See <a href="/data-deletion">data deletion</a>.</p>
 <form class="form" id="delForm"><input name="confirm" placeholder="Type DELETE" aria-label="Type DELETE to confirm" autocomplete="off"><button class="btn ghost" type="submit">Delete my account</button><div id="delMsg"></div></form></details>` : ''}
-<h2 id="games">Games played <span class="muted">${games.results.length}</span></h2>${games.results.length ? `<table class="t"><tr><th>Game</th>${anyLevel ? '<th>Level</th>' : ''}<th>Best</th><th>Played</th></tr>${games.results.map(r => `<tr><td><a href="/play/${esc(r.slug)}">${esc(r.title)}</a></td>${anyLevel ? `<td>${r.gxp ? gameLevel(r.gxp).level : '<span class="muted">-</span>'}</td>` : ''}<td>${r.best == null ? '<span class="muted">-</span>' : `${r.best.toLocaleString('en-US')} <span class="muted">${esc(r.score_label.toLowerCase())}</span>`}</td><td>${hrs(Math.round(r.ms / 60000))}</td></tr>`).join('')}</table>` : '<p class="muted">No games yet.</p>'}
+<h2 id="games">Games played <span class="muted">${st.games.length}</span></h2>${st.games.length ? `<table class="t"><tr><th>Game</th>${anyLevel ? '<th>Level</th>' : ''}<th>Best</th><th>Played</th></tr>${st.games.map(r => `<tr><td><a href="/play/${esc(r.slug)}">${esc(r.title)}</a></td>${anyLevel ? `<td>${r.gameLevel ? r.gameLevel : '<span class="muted">-</span>'}</td>` : ''}<td>${r.best == null ? '<span class="muted">-</span>' : `${r.best.toLocaleString('en-US')} <span class="muted">${esc(r.scoreLabel.toLowerCase())}</span>`}</td><td>${hrs(r.minutes)}</td></tr>`).join('')}</table>` : '<p class="muted">No games yet.</p>'}
 ${onStudios.length ? `<h2>Studios</h2><div class="steam">${onStudios.map(st => `<div class="smem"><a href="/studio/${esc(st.slug)}">${studioLogo(st)}<b>${esc(st.name)}</b></a>${st.role ? `<span>${esc(st.role)}</span>` : ''}${mine ? `<button class="btn ghost small" type="button" data-leave="${esc(st.slug)}">Leave team</button>` : ''}</div>`).join('')}</div>` : ''}
 ${mine ? '' : `<h2>Trophies</h2>${trophies}`}
 ${titles.results.length ? `<h2>Titles</h2><ul>${titles.results.map(t => `<li>${esc(t.title)}</li>`).join('')}</ul>` : ''}`;
@@ -713,7 +709,7 @@ const publishIntro = btns => `<div class="pubhead"><h1>Publish your game on Rook
 <div class="panel"><h3>Linked</h3><p class="muted">Keep the game on your own site, Vercel or anywhere else, and RookieGamers plays it in a frame on its game page.</p></div>
 </div>`;
 
-async function devPage(DB, req, env, url) {
+async function devPage(DB, req, env, url, ctx = null) {
   const me = await viewer(DB, req);
   const site = siteURL(env);
   const invite = url.searchParams.get('invite') || '';
@@ -743,12 +739,11 @@ node rg.mjs deploy ./my-game --game my-game</code></pre></div></div>`;
   }
   const [games, keys, studios] = await Promise.all([myGames(DB, me.id), listKeys(DB, me.id), listStudios(DB, me.id)]);
   const cash = await devMoneySection(DB, env, me.id, games);
-  // Plays in the last 30 days, per game, for the list and each game's panel.
+  // Plays in the last 30 days, per game, for the list and each game's panel (reuses edge-cached engagement).
   const plays = {};
   if (games.length) {
-    const since = Date.now() - 30 * 86400000;
-    const r = await DB.prepare(`SELECT game, COUNT(*) AS n FROM plays WHERE started_at > ? AND game IN (${games.map(() => '?').join(',')}) GROUP BY game`).bind(since, ...games.map(g => g.slug)).all();
-    for (const x of r.results) plays[x.game] = x.n;
+    const stats = await engagement(DB, ctx);
+    for (const g of games) if (stats[g.slug]?.plays) plays[g.slug] = stats[g.slug].plays;
   }
   const isAdmin = String(env.ADMIN_PLAYERS || '').split(',').map(s => s.trim()).includes(me.id);
   const scripts = cash.script + ADMIN_CSS + `<script src="/crop.js"></script><script>
@@ -911,23 +906,23 @@ async function staticPage(DB, req, env, path) {
     url: siteURL(env) + path, canonicalPath: path, jsonld: page.jsonld }));
 }
 
-export async function page(path, url, env, DB, req) {
-  const res = await route(path, url, env, DB, req);
+export async function page(path, url, env, DB, req, ctx = null) {
+  const res = await route(path, url, env, DB, req, ctx);
   // An invite link (?via=<player>) is remembered for 30 days, for visitors who aren't signed in.
   const via = validVia(url.searchParams.get('via'));
   if (res && via && !isBot(req.headers.get('user-agent')) && !await sessionPlayer(DB, req)) res.headers.append('set-cookie', setCookie(req, VIA_COOKIE, via, VIA_DAYS * 86400));
   return res;
 }
 
-async function route(path, url, env, DB, req) {
+async function route(path, url, env, DB, req, ctx = null) {
   let m;
-  if (path === '/') return home(DB, req, env);
+  if (path === '/') return home(DB, req, env, ctx);
   if ((m = path.match(/^\/s\/(s[a-f0-9]{12})$/))) return sharePage(DB, req, env, m[1]);
-  if ((m = path.match(/^\/play\/([a-z0-9-]{1,32})\/?$/))) return play(DB, req, env, url, m[1]);
+  if ((m = path.match(/^\/play\/([a-z0-9-]{1,32})\/?$/))) return play(DB, req, env, url, m[1], ctx);
   if ((m = path.match(/^\/play\/([a-z0-9-]{1,32})\/popout\/?$/))) return popout(DB, req, env, url, m[1]);
-  if ((m = path.match(/^\/studio\/([a-z0-9-]{1,32})\/?$/)) && STUDIO_SLUG_RE.test(m[1])) return studioPage(DB, req, env, m[1]);
+  if ((m = path.match(/^\/studio\/([a-z0-9-]{1,32})\/?$/)) && STUDIO_SLUG_RE.test(m[1])) return studioPage(DB, req, env, m[1], { ctx });
   if (path === '/hall-of-fame') return hallOfFame(DB, req, env);
-  if (path === '/studios' || path === '/studios/' || path === '/studio' || path === '/studio/') return studiosPage(DB, req, env);
+  if (path === '/studios' || path === '/studios/' || path === '/studio' || path === '/studio/') return studiosPage(DB, req, env, ctx);
   if (path === '/shop') return shopPage(DB, req, env);
   if (path === '/friends' || path === '/friends/') return friendsPage(DB, req, env);
   if ((m = path.match(/^\/u\/(p[a-f0-9]{20})$/))) return profilePage(DB, req, env, m[1]);
@@ -935,7 +930,7 @@ async function route(path, url, env, DB, req) {
   if (path === '/auth/done') return authDone();
   if (path === '/sdk/connect') return connect(DB, req, env, url);
   if (path === '/sdk/link') return linkPage(DB, req, env, url);
-  if (path === '/dev') return devPage(DB, req, env, url);
+  if (path === '/dev') return devPage(DB, req, env, url, ctx);
   if (path === '/dev/welcome') return devWelcome(DB, req, env, url);
   if (path === '/docs') return docs(DB, req, env);
   if (NEW_PAGES[path]) return staticPage(DB, req, env, path);

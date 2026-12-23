@@ -3,6 +3,7 @@
 // rules live in src/hackathons.js.
 
 import { coverSrc, sizedSrc, publicPlayer } from './db.js';
+import { edgeCache } from './cache.js';
 import { viewer, html } from './pages.js';
 import { rail, icon } from './home.js';
 import { canonical, GA4_HEAD } from './seo/site.js';
@@ -58,7 +59,7 @@ async function entryStats(DB, hackSlugs, me) {
   const games = [...new Set(rows.map(r => r.slug))], gq = games.map(() => '?').join(',');
   const [votes, plays, notes, mine, played] = await Promise.all([
     DB.prepare(`SELECT hackathon, game, COUNT(*) AS n, AVG(stars) AS avg, SUM(note != '') AS c FROM hackathon_votes WHERE hackathon IN (${q}) GROUP BY hackathon, game`).bind(...hackSlugs).all(),
-    DB.prepare(`SELECT game, COUNT(*) AS n FROM plays WHERE game IN (${gq}) GROUP BY game`).bind(...games).all(),
+    edgeCache(DB, `hack-plays:${[...games].sort().join(',')}`, 60, () => DB.prepare(`SELECT game, COUNT(*) AS n FROM plays WHERE game IN (${gq}) GROUP BY game`).bind(...games).all()),
     DB.prepare(`SELECT v.hackathon, v.game, v.note, v.stars, v.track, v.at, p.* FROM hackathon_votes v JOIN players p ON p.id = v.player_id WHERE v.hackathon IN (${q}) AND v.note != '' ORDER BY v.at DESC LIMIT 300`).bind(...hackSlugs).all(),
     me ? DB.prepare(`SELECT hackathon, game, stars, note FROM hackathon_votes WHERE player_id = ? AND hackathon IN (${q})`).bind(me.id, ...hackSlugs).all() : { results: [] },
     me ? DB.prepare(`SELECT DISTINCT game FROM plays WHERE player_id = ? AND game IN (${gq})`).bind(me.id, ...games).all() : { results: [] },

@@ -1,4 +1,4 @@
-import { now, newId, sha256, cleanText, safeJSON, getGame, gameView, publicPlayer } from './db.js';
+import { now, newId, sha256, cleanText, safeJSON, getGame, gameView, publicPlayer, invalidateGamesCache } from './db.js';
 import { SLUG_RE, RESERVED } from './catalog.js';
 import { gameStats, topScores } from './play.js';
 import { SPLIT, PAYOUT_MIN_CENTS } from './money.js';
@@ -166,6 +166,7 @@ export async function createGame(DB, pid, b) {
   const dev = await DB.prepare('SELECT name FROM developers WHERE player_id = ?').bind(pid).first();
   const cols = { slug, kind, developer: dev?.name || 'developer', owner_id: pid, live: 0, released_at: now(), created_at: now(), ...f };
   await DB.prepare(`INSERT INTO games (${Object.keys(cols).join(', ')}) VALUES (${Object.keys(cols).map(() => '?').join(', ')})`).bind(...Object.values(cols)).run();
+  await invalidateGamesCache(DB);
   return devGameView(await getGame(DB, slug));
 }
 
@@ -179,6 +180,7 @@ export async function updateGame(DB, pid, slug, b, admin = false) {
   if (admin && b.featured !== undefined) f.featured_at = b.featured ? (g.featured_at || now()) : null;
   if (!Object.keys(f).length) return devGameView(g);
   await DB.prepare(`UPDATE games SET ${Object.keys(f).map(k => `${k} = ?`).join(', ')} WHERE slug = ?`).bind(...Object.values(f), g.slug).run();
+  await invalidateGamesCache(DB);
   return devGameView(await getGame(DB, g.slug));
 }
 
@@ -230,6 +232,7 @@ export async function putCover(DB, env, pid, slug, body, type, size, admin = fal
   const name = await putImage(env, '_covers', g.slug, body, type, size);
   const cover = `${siteURL(env)}/covers/${g.slug}/${name}`;
   await DB.prepare('UPDATE games SET cover = ? WHERE slug = ?').bind(cover, g.slug).run();
+  await invalidateGamesCache(DB);
   return { cover };
 }
 
@@ -376,6 +379,7 @@ export async function putStudioLogo(DB, env, pid, slug, body, type, size, admin 
 export async function deleteStudio(DB, pid, slug, admin = false) {
   const s = await ownStudio(DB, pid, slug, admin);
   await DB.batch([DB.prepare('UPDATE games SET studio = NULL WHERE studio = ?').bind(s.slug), DB.prepare('DELETE FROM studio_team WHERE studio = ?').bind(s.slug), DB.prepare('DELETE FROM studios WHERE slug = ?').bind(s.slug)]);
+  await invalidateGamesCache(DB);
   return { ok: true };
 }
 
@@ -551,6 +555,7 @@ async function goLive(DB, g, version) {
   const review = "review = CASE WHEN review IS NULL THEN NULL ELSE 'approved' END, review_version = NULL";
   if (g.kind === 'hosted') await DB.prepare(`UPDATE games SET version = ?, live = 1, ${review}, released_at = CASE WHEN live = 0 AND version IS NULL THEN ? ELSE released_at END WHERE slug = ?`).bind(version, now(), g.slug).run();
   else await DB.prepare(`UPDATE games SET live = 1, ${review}, released_at = CASE WHEN live = 0 THEN ? ELSE released_at END WHERE slug = ?`).bind(now(), g.slug).run();
+  await invalidateGamesCache(DB);
 }
 
 const trust = (DB, pid) => DB.prepare('UPDATE developers SET approved_at = COALESCE(approved_at, ?) WHERE player_id = ?').bind(now(), pid).run();
@@ -617,6 +622,7 @@ export async function unpublish(DB, pid, slug, admin = false) {
   const g = await ownGame(DB, pid, slug, admin);
   // Taking down a game that's waiting for review withdraws it from the queue.
   await DB.prepare("UPDATE games SET live = 0, review = CASE WHEN review = 'pending' THEN NULL ELSE review END WHERE slug = ?").bind(g.slug).run();
+  await invalidateGamesCache(DB);
   return { live: false };
 }
 

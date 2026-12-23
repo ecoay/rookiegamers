@@ -188,5 +188,5 @@
   });
   const rf2 = $('#fpRefresh'); if (rf2) rf2.onclick = load;
   load();
-  setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
+  if (B.signedIn) setInterval(() => { if (document.visibilityState === 'visible') load(); }, 120000);
 })();

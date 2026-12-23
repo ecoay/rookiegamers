@@ -5,6 +5,7 @@ import { SEED_GAMES } from './catalog.js';
 import { migrateMoney } from './money.js';
 import { ICON, iconURI, refundRetired, keepWornRookie } from './icons.js';
 import { FRAME } from './frames.js';
+import { edgeCache, invalidateCache } from './cache.js';
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS twitch_bot_authorizations (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
@@ -73,6 +74,7 @@ const SCHEMA = [
     score_mode TEXT NOT NULL DEFAULT 'best', score_order TEXT NOT NULL DEFAULT 'desc', max_score INTEGER, key_hash TEXT,
     live INTEGER NOT NULL DEFAULT 1, owner_id TEXT, version TEXT, coin INTEGER NOT NULL DEFAULT 0, payout_wallet TEXT, released_at INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS games_owner ON games(owner_id)`,
+  `CREATE INDEX IF NOT EXISTS games_live ON games(live)`,
   // Developers publish games. Anyone can become one; an invite code skips the first-game review.
   // Game studios: a name, logo, website and about text, shown on /studio/<slug> and on each of
   // their games' pages. A developer owns the studios they make; admins can edit any of them.
@@ -93,17 +95,20 @@ const SCHEMA = [
   // One row per page load of a game. ref is the game that sent the player here (cross-promo).
   `CREATE TABLE IF NOT EXISTS plays (id TEXT PRIMARY KEY, game TEXT NOT NULL, player_id TEXT, ref TEXT, started_at INTEGER NOT NULL,
     ms INTEGER NOT NULL DEFAULT 0, last_at INTEGER NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS plays_game ON plays(game, started_at)`,
-  `CREATE INDEX IF NOT EXISTS plays_player ON plays(player_id, game)`,
+  // Covering indexes for plays: keep write amplification minimal while covering all hot reads.
+  `CREATE INDEX IF NOT EXISTS plays_game_v2 ON plays(game, started_at, player_id, ms, last_at)`,
+  `CREATE INDEX IF NOT EXISTS plays_player_game ON plays(player_id, game, last_at, ms, started_at)`,
+  `CREATE INDEX IF NOT EXISTS plays_player_last ON plays(player_id, last_at, ms, game)`,
   // The 30-day engagement scan (front page) and the daily XP cap read plays by time.
-  `CREATE INDEX IF NOT EXISTS plays_recent ON plays(started_at, game, player_id, ms)`,
-  `CREATE INDEX IF NOT EXISTS plays_player_time ON plays(player_id, started_at)`,
+  `CREATE INDEX IF NOT EXISTS plays_recent_v2 ON plays(started_at, game, player_id, id, ms)`,
+  `CREATE INDEX IF NOT EXISTS plays_player_time_v2 ON plays(player_id, started_at, ms)`,
   `CREATE TABLE IF NOT EXISTS scores (game TEXT NOT NULL, month TEXT NOT NULL, player_id TEXT NOT NULL, score INTEGER NOT NULL,
     at INTEGER NOT NULL, PRIMARY KEY (game, month, player_id))`,
   `CREATE INDEX IF NOT EXISTS scores_rank ON scores(game, month, score)`,
   // month = 'all' holds the all-time board.
   `CREATE TABLE IF NOT EXISTS hall (game TEXT NOT NULL, month TEXT NOT NULL, rank INTEGER NOT NULL, player_id TEXT NOT NULL, name TEXT NOT NULL,
     score INTEGER NOT NULL, PRIMARY KEY (game, month, rank))`,
+  `CREATE INDEX IF NOT EXISTS hall_player ON hall(player_id)`,
   `CREATE TABLE IF NOT EXISTS titles (player_id TEXT NOT NULL, title TEXT NOT NULL, game TEXT, month TEXT, at INTEGER NOT NULL, PRIMARY KEY (player_id, title))`,
   // Profile icons a player owns. source: 'shop' (bought with gems), 'earned' (a milestone) or 'minted'.
   `CREATE TABLE IF NOT EXISTS icons_owned (player_id TEXT NOT NULL, icon TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (player_id, icon))`,
@@ -220,6 +225,10 @@ export async function migrate(DB) {
   for (const c of COLUMNS) { try { await DB.prepare(c).run(); } catch (e) { if (!/duplicate column/i.test(String(e && e.message))) throw e; } }
   await DB.prepare('CREATE INDEX IF NOT EXISTS players_referred ON players(referred_by)').run();
   await DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS studios_domain ON studios(domain)').run();
+  // Drop superseded non-covering plays indexes so D1 doesn't maintain redundant copies on writes.
+  for (const old of ['plays_game', 'plays_player', 'plays_recent', 'plays_player_time']) {
+    await DB.prepare(`DROP INDEX IF EXISTS ${old}`).run();
+  }
   await migrateMoney(DB);
   // Developers who already have a live game were approved before the review queue existed.
   await DB.prepare('UPDATE developers SET approved_at = created_at WHERE approved_at IS NULL AND player_id IN (SELECT owner_id FROM games WHERE live = 1 AND owner_id IS NOT NULL)').run();
@@ -245,9 +254,16 @@ export async function migrate(DB) {
 // the meta table, and later instances only read it back (one query instead of ~50).
 // If migrating fails (a D1 hiccup), the site still serves as long as the database answers, and the
 // next request tries again. Only a database that doesn't answer at all reads as offline.
-async function ensureSchema(DB, version) {
+export async function ensureSchema(DB, version) {
   if (version) {
-    const row = await DB.prepare("SELECT value FROM meta WHERE key = 'schema'").first().catch(() => null);
+    let row = null;
+    try {
+      row = await DB.prepare("SELECT value FROM meta WHERE key = 'schema'").first();
+    } catch (e) {
+      // Only treat a missing meta table (fresh database) as unmigrated; rethrow transient D1 errors
+      // so throttling or network hiccups never trigger a full migration run.
+      if (!/no such table/i.test(String(e && e.message))) throw e;
+    }
     if (row && row.value === version) return;
   }
   await migrate(DB);
@@ -358,4 +374,10 @@ export async function playableGame(DB, slug) {
   if (g.kind === 'hosted' && !g.version) g.version = (await DB.prepare('SELECT version FROM builds WHERE game = ? ORDER BY created_at DESC LIMIT 1').bind(slug).first())?.version || null;
   return { ...g, hackathonOnly: true };
 }
-export async function liveGames(DB) { return (await DB.prepare('SELECT * FROM games WHERE live = 1').all()).results; }
+const LIVE_GAMES_TTL = 300;
+export async function liveGames(DB, ctx = null) {
+  return edgeCache(DB, 'live-games', LIVE_GAMES_TTL, async () => (await DB.prepare('SELECT * FROM games WHERE live = 1').all()).results, ctx);
+}
+export function invalidateGamesCache(DB, ctx = null) {
+  return invalidateCache(DB, ['live-games'], ctx);
+}

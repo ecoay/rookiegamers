@@ -26,14 +26,14 @@ async function friendIds(DB, pid) {
 // What a profile shows, Steam style. games: every game played, most hours first.
 export async function profileStats(DB, pid) {
   const t = now();
-  const rows = (await DB.prepare(`SELECT g.slug, g.title, g.kind, g.cover, g.color, SUM(pl.ms) AS ms, MAX(pl.last_at) AS last,
+  const rows = (await DB.prepare(`SELECT g.slug, g.title, g.kind, g.cover, g.color, g.score_label, SUM(pl.ms) AS ms, MAX(pl.last_at) AS last,
       SUM(CASE WHEN pl.started_at > ? THEN pl.ms ELSE 0 END) AS recent,
       (SELECT score FROM scores s WHERE s.game = g.slug AND s.month = 'all' AND s.player_id = ?) AS best,
       (SELECT xp FROM game_xp x WHERE x.game = g.slug AND x.player_id = ?) AS gxp
     FROM plays pl JOIN games g ON g.slug = pl.game WHERE pl.player_id = ? GROUP BY g.slug ORDER BY ms DESC`)
     .bind(t - RECENT_DAYS * DAY, pid, pid, pid).all()).results;
   const games = rows.map(r => ({
-    slug: r.slug, title: r.title, cover: sizedSrc(coverSrc(r), 320), color: r.color || null,
+    slug: r.slug, title: r.title, cover: sizedSrc(coverSrc(r), 320), color: r.color || null, scoreLabel: r.score_label || 'Score',
     minutes: minutes(r.ms), recentMinutes: minutes(r.recent), lastPlayed: r.last || null,
     best: r.best ?? null, gameLevel: r.gxp ? gameLevel(r.gxp).level : null,
   }));

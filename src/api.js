@@ -28,7 +28,7 @@ export async function readJSON(req) { try { return await req.json(); } catch { r
 
 // The SDK API authenticates with Bearer tokens, never cookies, so it's safe to open to any origin.
 export const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'authorization, content-type', 'access-control-max-age': '86400' };
-export const cjson = (data, status = 200) => { if (data && 'status' in data) { const { status: _, ...rest } = data; data = rest; } return json(data, status, CORS); };
+export const cjson = (data, status = 200, extra = {}) => { if (data && 'status' in data) { const { status: _, ...rest } = data; data = rest; } return json(data, status, { ...CORS, ...extra }); };
 
 export async function bearerPlayer(DB, env, req, game) {
   const m = /^Bearer\s+(\S+)$/.exec(req.headers.get('authorization') || '');
@@ -64,7 +64,7 @@ export async function mintFor(DB, env, pid, slug) {
   return { token, exp: Math.floor(now() / 1000) + TOKEN_TTL, user };
 }
 
-export async function apiV1(req, env, DB, url) {
+export async function apiV1(req, env, DB, url, ctx = null) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   const path = url.pathname.slice('/api/v1'.length), method = req.method;
 
@@ -115,7 +115,7 @@ export async function apiV1(req, env, DB, url) {
     const g = await playableGame(DB, path.slice(7));
     return g ? cjson({ game: gameView(g) }) : cjson({ error: 'Unknown game.' }, 404);
   }
-  if (path === '/games' && method === 'GET') return cjson({ games: await frontPage(DB) });
+  if (path === '/games' && method === 'GET') return cjson({ games: await frontPage(DB, ctx) }, 200, { 'cache-control': 'public, max-age=60' });
 
   if (path === '/events' && method === 'POST') {
     const b = await readJSON(req);
@@ -162,7 +162,7 @@ export async function apiV1(req, env, DB, url) {
       if (!pid) return cjson({ error: 'Sign in to see your friends\' scores.', signin: true }, 401);
       only = [pid, ...(await listFriends(DB, pid)).map(f => f.id)];
     }
-    return cjson({ board: board === 'all' ? 'alltime' : 'monthly', month: board === 'all' ? null : board, label: g.score_label, friends: !!only, rows: await topScores(DB, g, board, Number(url.searchParams.get('limit')) || 10, only) });
+    return cjson({ board: board === 'all' ? 'alltime' : 'monthly', month: board === 'all' ? null : board, label: g.score_label, friends: !!only, rows: await topScores(DB, g, board, Number(url.searchParams.get('limit')) || 10, only, ctx) }, 200, only ? {} : { 'cache-control': 'public, max-age=30' });
   }
 
   if (path === '/fame' && method === 'GET') {
@@ -174,7 +174,7 @@ export async function apiV1(req, env, DB, url) {
   if (path === '/promo' && method === 'GET') {
     const slug = String(url.searchParams.get('game') || '');
     const pid = slug ? await bearerPlayer(DB, env, req, slug) : null;
-    return cjson({ game: await playNext(DB, slug, pid) });
+    return cjson({ game: await playNext(DB, slug, pid, Math.random, ctx) });
   }
 
   // A share link. With a player token it credits the player; without one it's the plain game link.
@@ -254,7 +254,7 @@ export async function apiV1(req, env, DB, url) {
     const pid = await bearerPlayer(DB, env, req, g.slug);
     if (method === 'GET' && path === '/reviews') return cjson({ summary: await cm.reviewSummary(DB, g.slug), reviews: await cm.listReviews(DB, g.slug, { limit: Number(url.searchParams.get('limit')) || 20, offset: Number(url.searchParams.get('offset')) || 0 }), mine: pid ? await cm.myReview(DB, g.slug, pid) : null });
     if (method === 'GET' && path === '/comments') return cjson({ comments: await cm.listComments(DB, g.slug, { before: url.searchParams.get('before') }) });
-    if (method === 'GET' && path === '/players') return cjson(await cm.discover(DB, g, pid));
+    if (method === 'GET' && path === '/players') return cjson(await cm.discover(DB, g, pid, {}, ctx), 200, pid ? {} : { 'cache-control': 'public, max-age=30' });
     if (!pid) return cjson({ error: 'Sign in first.', signin: true }, 401);
     let r;
     if (path === '/reviews') r = await cm.saveReview(DB, g, pid, b);
@@ -290,7 +290,7 @@ export async function apiV1(req, env, DB, url) {
 
 /* ---------- /api: the portal's own pages (same origin, session cookie) ---------- */
 
-export async function apiPortal(req, env, DB, url) {
+export async function apiPortal(req, env, DB, url, ctx = null) {
   const path = url.pathname, method = req.method;
   // Browsers only send JSON cross-site after a CORS preflight we never grant, so this blocks CSRF.
   if (method !== 'GET' && !(req.headers.get('content-type') || '').includes('application/json')) return json({ error: 'Send JSON.' }, 415);
@@ -322,7 +322,7 @@ export async function apiPortal(req, env, DB, url) {
     const what = cmm[2];
     if (method === 'GET' && what === 'reviews') return json({ summary: await cm.reviewSummary(DB, g.slug), reviews: await cm.listReviews(DB, g.slug, { offset: Number(url.searchParams.get('offset')) || 0 }) });
     if (method === 'GET' && what === 'comments') return json({ comments: await cm.listComments(DB, g.slug, { before: url.searchParams.get('before') }) });
-    if (method === 'GET' && what === 'players') return json({ ...(await cm.discover(DB, g, pid)), invites: pid ? await cm.myInvites(DB, pid, g.slug) : [] });
+    if (method === 'GET' && what === 'players') return json({ ...(await cm.discover(DB, g, pid, {}, ctx)), invites: pid ? await cm.myInvites(DB, pid, g.slug) : [] });
     if (!pid) return json({ error: 'Sign in first.', signin: true }, 401);
     const b = method === 'POST' ? await readJSON(req) : {};
     let r;

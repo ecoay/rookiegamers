@@ -102,7 +102,7 @@ async function handle(req, env, ctx) {
   if (host !== new URL(siteURL(env)).hostname && !host.endsWith('.workers.dev') && host !== 'localhost' && host !== '127.0.0.1') {
     const st = await studioByDomain(DB, host).catch(() => null);
     if (st) {
-      if (path === '/' || path === '/index.html') return studioPage(DB, req, env, st.slug, { onDomain: true });
+      if (path === '/' || path === '/index.html') return studioPage(DB, req, env, st.slug, { onDomain: true, ctx });
       if (path === '/robots.txt') return new Response('User-agent: *\nAllow: /\n', { headers: { 'content-type': 'text/plain; charset=utf-8' } });
       return Response.redirect(siteURL(env) + path + url.search, 302);
     }
@@ -118,16 +118,16 @@ async function handle(req, env, ctx) {
     const text = (body, type = 'text/plain') => new Response(body, { headers: { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'public, max-age=600' } });
     if (path === '/robots.txt') return text(ROBOTS_TXT);
     if (path === '/ads.txt') return text(adsTxt(env));
-    if (path === '/sitemap.xml') return text(sitemapXML(await liveCatalog(DB)), 'application/xml');
-    if (path === '/llms.txt') { const games = await liveCatalog(DB); return text(LLMS_TXT.replace('{{GAMES}}', () => llmsGameLines(games))); }
-    if (path === '/llms-full.txt') { const games = await liveCatalog(DB); return text(LLMS_FULL_TXT.replace('{{GAMES}}', () => llmsFullGameLines(games))); }
+    if (path === '/sitemap.xml') return text(sitemapXML(await liveCatalog(DB, ctx)), 'application/xml');
+    if (path === '/llms.txt') { const games = await liveCatalog(DB, ctx); return text(LLMS_TXT.replace('{{GAMES}}', () => llmsGameLines(games))); }
+    if (path === '/llms-full.txt') { const games = await liveCatalog(DB, ctx); return text(LLMS_FULL_TXT.replace('{{GAMES}}', () => llmsFullGameLines(games))); }
     if (path === '/.well-known/jwks.json') return json(await jwks(DB), 200, { ...CORS, 'cache-control': 'public, max-age=300' });
     if (path === '/mcp') return mcp(req, env, DB, siteURL(env));
     // OAuth for AI apps connecting to /mcp, and OpenAI's domain check for the ChatGPT plugin directory
     // (OPENAI_APPS_CHALLENGE is the token the OpenAI Platform shows, set in the Cloudflare dashboard).
     if (path.startsWith('/oauth/') || path.startsWith('/.well-known/oauth-')) { const r = await oauthRoute(req, env, DB, siteURL(env), url); if (r) return r; }
     if (path === '/.well-known/openai-apps-challenge') return env.OPENAI_APPS_CHALLENGE ? new Response(String(env.OPENAI_APPS_CHALLENGE).trim(), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } }) : new Response('Not found', { status: 404 });
-    if (path.startsWith('/api/v1/') || path === '/api/v1') return await apiV1(req, env, DB, url);
+    if (path.startsWith('/api/v1/') || path === '/api/v1') return await apiV1(req, env, DB, url, ctx);
     if (path.startsWith('/api/dev/games') || path.startsWith('/api/dev/payouts') || path.startsWith('/api/dev/studios') || path.startsWith('/api/dev/inbox') || path === '/api/dev/hackathons') return await apiDev(req, env, DB, url);
     if (path === '/stripe/webhook') return await stripeWebhook(req, env, DB);
     if (path.startsWith('/api/admin/')) {
@@ -139,7 +139,7 @@ async function handle(req, env, ctx) {
       return await apiDev(req, env, DB, url, { admin: true });
     }
     if (path === '/api/hackathons' || path.startsWith('/api/hackathons/')) return await hackathonPlayerApi(req, DB, path);
-    if (path.startsWith('/api/')) return await apiPortal(req, env, DB, url);
+    if (path.startsWith('/api/')) return await apiPortal(req, env, DB, url, ctx);
     if (path === '/auth/email') return await emailVerify(DB, req);
     if (path === '/admin') return await adminPage(DB, env, req);
     // Uploaded cover art and studio logos (src/dev.js). Names are unique per upload, so they cache forever.
@@ -173,7 +173,7 @@ async function handle(req, env, ctx) {
     if ((m = path.match(/^\/hackathon\/([a-z0-9-]{1,32})\/e\/([a-z0-9-]{1,64})\/?$/)) && HACK_SLUG_RE.test(m[1])) { const r = await hackathonPage(DB, req, m[1], pid => isAdmin(env, pid), m[2]); if (r) return r; }
     const mp = await moneyPage(path, url, env, DB, req);
     if (mp) return mp;
-    const res = await page(path, url, env, DB, req);
+    const res = await page(path, url, env, DB, req, ctx);
     if (res) return res;
   } catch (e) {
     console.error(e);

@@ -1,4 +1,5 @@
 import { now, newId, monthKey, prevMonth, monthLabel, DAY, liveGames, gameView } from './db.js';
+import { edgeCache, invalidateCache } from './cache.js';
 import { settleReferral, shareStats, grantGems } from './growth.js';
 import { playGems } from './icons.js';
 
@@ -70,6 +71,7 @@ export async function submitScore(DB, game, playerId, rawScore, { trusted }) {
   const stmt = month => DB.prepare(`INSERT INTO scores (game, month, player_id, score, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (game, month, player_id) DO UPDATE SET ${update}`)
     .bind(game.slug, month, playerId, score, t);
   await DB.batch([stmt(m), stmt('all')]);
+  await invalidateCache(DB, [`scores:${game.slug}:${m}:10`, `scores:${game.slug}:${m}:100`, `scores:${game.slug}:all:10`, `scores:${game.slug}:all:100`]);
   await addXP(DB, playerId, XP_PER_SCORE);
   const mine = await DB.prepare('SELECT score FROM scores WHERE game = ? AND month = ? AND player_id = ?').bind(game.slug, m, playerId).first();
   return { status: 200, ok: true, best: mine.score, rank: await rankOf(DB, game, m, playerId) };
@@ -84,13 +86,20 @@ export async function rankOf(DB, game, month, playerId) {
   return r.n + 1;
 }
 
+const SCORES_TTL = 30;
 // only: a list of player ids (a friends board); null for everyone.
-export async function topScores(DB, game, month = monthKey(), limit = 10, only = null) {
+export async function topScores(DB, game, month = monthKey(), limit = 10, only = null, ctx = null) {
+  const lim = Math.min(100, Math.max(1, limit | 0));
   const dir = game.score_order === 'asc' ? 'ASC' : 'DESC';
-  const ids = only ? only.slice(0, 501) : null;
-  const rows = (await DB.prepare(`SELECT s.player_id, s.score, s.at, p.name, p.hue, p.title FROM scores s JOIN players p ON p.id = s.player_id
-    WHERE s.game = ? AND s.month = ?${ids ? ` AND s.player_id IN (${ids.map(() => '?').join(',')})` : ''} ORDER BY s.score ${dir}, s.at ASC LIMIT ?`).bind(game.slug, month, ...(ids || []), Math.min(100, Math.max(1, limit | 0))).all()).results;
-  return rows.map((r, i) => ({ rank: i + 1, player: { id: r.player_id, name: r.name, hue: r.hue, title: r.title }, score: r.score, at: r.at }));
+  const query = async (n, ids) => {
+    const rows = (await DB.prepare(`SELECT s.player_id, s.score, s.at, p.name, p.hue, p.title FROM scores s JOIN players p ON p.id = s.player_id
+      WHERE s.game = ? AND s.month = ?${ids ? ` AND s.player_id IN (${ids.map(() => '?').join(',')})` : ''} ORDER BY s.score ${dir}, s.at ASC LIMIT ?`).bind(game.slug, month, ...(ids || []), n).all()).results;
+    return rows.map((r, i) => ({ rank: i + 1, player: { id: r.player_id, name: r.name, hue: r.hue, title: r.title }, score: r.score, at: r.at }));
+  };
+  if (only) return query(lim, only.slice(0, 501));
+  const bucket = lim <= 10 ? 10 : 100;
+  const rows = await edgeCache(DB, `scores:${game.slug}:${month}:${bucket}`, SCORES_TTL, () => query(bucket, null), ctx);
+  return rows.length > lim ? rows.slice(0, lim) : rows;
 }
 
 /* ---------- Hall of Fame ---------- */
@@ -131,11 +140,11 @@ export async function fame(DB, { game, limit = 60 } = {}) {
 
 // Pick another game: one the player hasn't tried, weighted toward new releases and games
 // people stay in. Returns null if there's nothing else to show.
-export async function playNext(DB, fromSlug, playerId, rand = Math.random) {
-  const games = (await liveGames(DB)).filter(g => g.slug !== fromSlug);
+export async function playNext(DB, fromSlug, playerId, rand = Math.random, ctx = null) {
+  const games = (await liveGames(DB, ctx)).filter(g => g.slug !== fromSlug);
   if (!games.length) return null;
   const tried = new Set(playerId ? (await DB.prepare('SELECT DISTINCT game FROM plays WHERE player_id = ?').bind(playerId).all()).results.map(r => r.game) : []);
-  const stats = await engagement(DB);
+  const stats = await engagement(DB, ctx);
   const weights = games.map(g => {
     let w = 1 + Math.min(4, (stats[g.slug]?.perPlayer || 0) / 600000); // up to +4 for 40 min per player
     if (!tried.has(g.slug)) w *= 3;
@@ -152,23 +161,19 @@ export async function playNext(DB, fromSlug, playerId, rand = Math.random) {
 // so a good small game can beat a big one that people bounce off.
 // It scans every play from the last 30 days, and the home page, every /play page and "play next"
 // all ask for it, so each Worker instance keeps the answer for a minute.
-const ENGAGEMENT_TTL = 60 * 1000;
-const engagementCache = new WeakMap();
-export function engagement(DB) {
-  const hit = engagementCache.get(DB);
-  if (hit && now() - hit.at < ENGAGEMENT_TTL) return hit.value;
-  const value = engagementFresh(DB).catch(e => { engagementCache.delete(DB); throw e; });
-  engagementCache.set(DB, { at: now(), value });
-  return value;
+const ENGAGEMENT_TTL_SEC = 300;
+export function engagement(DB, ctx = null) {
+  return edgeCache(DB, 'engagement:30d', ENGAGEMENT_TTL_SEC, () => engagementFresh(DB), ctx, { memoWithoutEdge: true });
 }
 async function engagementFresh(DB) {
+  // GROUP BY +game suppresses plays_game so SQLite uses a range SEARCH on covering index plays_recent_v2(started_at, ...).
   const rows = (await DB.prepare(`SELECT game, COUNT(*) AS plays, COUNT(DISTINCT COALESCE(player_id, id)) AS players, SUM(ms) AS ms
-    FROM plays WHERE started_at > ? GROUP BY game`).bind(now() - 30 * DAY).all()).results;
+    FROM plays WHERE started_at > ? GROUP BY +game`).bind(now() - 30 * DAY).all()).results;
   return Object.fromEntries(rows.map(r => [r.game, { plays: r.plays, players: r.players, ms: r.ms, perPlayer: r.players ? r.ms / r.players : 0 }]));
 }
 
-export async function frontPage(DB) {
-  const [games, stats] = await Promise.all([liveGames(DB), engagement(DB)]);
+export async function frontPage(DB, ctx = null) {
+  const [games, stats] = await Promise.all([liveGames(DB, ctx), engagement(DB, ctx)]);
   const t = now();
   return games.map(g => ({ ...gameView(g), featuredAt: g.featured_at || 0, isNew: t - g.released_at < NEW_RELEASE, stats: stats[g.slug] || { plays: 0, players: 0, ms: 0, perPlayer: 0 } }))
     .sort((a, b) => ((b.featuredAt || 0) - (a.featuredAt || 0)) || (b.isNew - a.isNew) || (b.stats.perPlayer - a.stats.perPlayer) || a.title.localeCompare(b.title));

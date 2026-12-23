@@ -3,7 +3,7 @@
 
 import { APEX } from './site.js';
 import { ORG } from './copy.js';
-import { safeJSON } from '../db.js';
+import { safeJSON, liveGames } from '../db.js';
 
 // Public pages that are always in the sitemap. Live games are added from D1.
 export const STATIC_PATHS = ['/', '/about', '/creators', '/ai', '/faq', '/dev', '/docs', '/hall-of-fame', '/studios', '/shop', '/privacy', '/terms', '/data-deletion'];
@@ -11,8 +11,8 @@ export const STATIC_PATHS = ['/', '/about', '/creators', '/ai', '/faq', '/dev', 
 const xmlEsc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 const day = t => new Date(t).toISOString().slice(0, 10);
 
-export const liveCatalog = async DB =>
-  (await DB.prepare('SELECT * FROM games WHERE live = 1 ORDER BY released_at ASC, slug ASC').all()).results;
+export const liveCatalog = async (DB, ctx = null) =>
+  [...(await liveGames(DB, ctx))].sort((a, b) => ((a.released_at || 0) - (b.released_at || 0)) || a.slug.localeCompare(b.slug));
 
 // An absolute image URL for a game's link previews and structured data, or null. Covers can be an
 // https URL or, for hosted games, a path inside the live build.

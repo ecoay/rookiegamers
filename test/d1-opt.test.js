@@ -101,19 +101,20 @@ test('edgeCache degrades safely when caches is undefined or throws', async () =>
   });
 });
 
-test('engagement() uses covering index range SEARCH on plays_recent_v2 and preserves numeric-looking text slugs', async () => {
+test('engagement() uses PK range SEARCH on play_daily and preserves numeric-looking text slugs', async () => {
   const DB = fakeD1();
   await migrate(DB);
   const plan = DB.raw.prepare(
-    'EXPLAIN QUERY PLAN SELECT game, COUNT(*) AS plays, COUNT(DISTINCT COALESCE(player_id, id)) AS players, SUM(ms) AS ms FROM plays WHERE started_at > ? GROUP BY +game'
+    'EXPLAIN QUERY PLAN SELECT game, SUM(plays) AS plays, SUM(players) AS players, SUM(ms) AS ms FROM play_daily WHERE day >= ? GROUP BY game'
   ).all().map(r => r.detail).join(' | ');
-  assert.match(plan, /SEARCH plays USING COVERING INDEX plays_recent_v2 \(started_at>\?\)/);
-  assert.doesNotMatch(plan, /SCAN plays/);
+  assert.match(plan, /SEARCH play_daily USING PRIMARY KEY \(day>\?\)/);
+  assert.doesNotMatch(plan, /SCAN play_daily/);
 
-  const t = Date.now();
+  const today = new Date().toISOString().slice(0, 10);
+  const oldDay = new Date(Date.now() - 40 * 86400000).toISOString().slice(0, 10);
   DB.raw.prepare(
-    "INSERT INTO plays (id, game, player_id, started_at, ms, last_at) VALUES ('pl1','2048','p1',?,60000,?), ('pl2','2048',NULL,?,30000,?), ('pl3','dodge','p1',?,120000,?), ('pl4','dodge','p1',?,10000,?)"
-  ).run(t - 1000, t, t - 2000, t, t - 3000, t, t - 40 * 86400000, t - 40 * 86400000);
+    "INSERT INTO play_daily (day, game, plays, players, ms) VALUES (?, '2048', 2, 2, 90000), (?, 'dodge', 1, 1, 120000), (?, 'dodge', 1, 1, 10000)"
+  ).run(today, today, oldDay);
 
   const stats = await engagement(DB);
   assert.deepEqual(stats['2048'], { plays: 2, players: 2, ms: 90000, perPlayer: 45000 });

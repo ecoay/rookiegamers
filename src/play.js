@@ -1,4 +1,4 @@
-import { now, newId, monthKey, prevMonth, monthLabel, DAY, liveGames, gameView } from './db.js';
+import { now, newId, dayKey, monthKey, prevMonth, monthLabel, DAY, liveGames, gameView } from './db.js';
 import { edgeCache, invalidateCache } from './cache.js';
 import { settleReferral, shareStats, grantGems } from './growth.js';
 import { playGems } from './icons.js';
@@ -19,14 +19,36 @@ export async function gameEvent(DB, game, { type, play, ref, playerId }) {
   const t = now();
   if (type === 'loaded') {
     const id = newId('pl');
-    await DB.prepare('INSERT INTO plays (id, game, player_id, ref, started_at, last_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(id, game.slug, playerId || null, ref && ref !== game.slug ? String(ref).slice(0, 32) : null, t, t).run();
+    const day = dayKey(t);
+    const insPlay = DB.prepare('INSERT INTO plays (id, game, player_id, ref, started_at, last_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(id, game.slug, playerId || null, ref && ref !== game.slug ? String(ref).slice(0, 32) : null, t, t);
+    const upsertDaily = addPlayer => DB.prepare(`INSERT INTO play_daily (day, game, plays, players, ms) VALUES (?, ?, 1, ?, 0)
+      ON CONFLICT(day, game) DO UPDATE SET plays = plays + 1, players = players + excluded.players`).bind(day, game.slug, addPlayer);
+    if (playerId) {
+      const [, seen] = await DB.batch([
+        insPlay,
+        DB.prepare('INSERT OR IGNORE INTO play_daily_players (day, game, actor) VALUES (?, ?, ?)').bind(day, game.slug, playerId),
+      ]);
+      await upsertDaily(seen.meta?.changes ? 1 : 0).run();
+    } else {
+      await DB.batch([insPlay, upsertDaily(1)]);
+    }
     return { play: id };
   }
   const row = play && await DB.prepare('SELECT * FROM plays WHERE id = ? AND game = ?').bind(String(play), game.slug).first();
   if (!row) return { error: 'Unknown play.' };
   // A guest who signs in mid-play claims the play.
-  if (playerId && !row.player_id) await DB.prepare('UPDATE plays SET player_id = ? WHERE id = ?').bind(playerId, row.id).run();
+  if (playerId && !row.player_id) {
+    const day = dayKey(row.started_at);
+    const [, seen] = await DB.batch([
+      DB.prepare('UPDATE plays SET player_id = ? WHERE id = ?').bind(playerId, row.id),
+      DB.prepare('INSERT OR IGNORE INTO play_daily_players (day, game, actor) VALUES (?, ?, ?)').bind(day, game.slug, playerId),
+    ]);
+    // The guest play already added 1 to play_daily.players; if this signed-in player already played today, remove the duplicate.
+    if (!seen.meta?.changes) {
+      await DB.prepare('UPDATE play_daily SET players = MAX(0, players - 1) WHERE day = ? AND game = ?').bind(day, game.slug).run();
+    }
+  }
   if (type === 'start') {
     await DB.prepare('UPDATE plays SET last_at = ? WHERE id = ?').bind(t, row.id).run();
     return { play: row.id };
@@ -34,7 +56,12 @@ export async function gameEvent(DB, game, { type, play, ref, playerId }) {
   if (type === 'stop' || type === 'beat') {
     // Count time since the last start or heartbeat, never more than the play has been open.
     const add = Math.max(0, Math.min(t - row.last_at, 5 * 60 * 1000, MAX_PLAY_MS - row.ms));
-    await DB.prepare('UPDATE plays SET ms = ms + ?, last_at = ? WHERE id = ?').bind(add, t, row.id).run();
+    const stmts = [DB.prepare('UPDATE plays SET ms = ms + ?, last_at = ? WHERE id = ?').bind(add, t, row.id)];
+    if (add > 0) {
+      stmts.push(DB.prepare(`INSERT INTO play_daily (day, game, plays, players, ms) VALUES (?, ?, 0, 0, ?)
+        ON CONFLICT(day, game) DO UPDATE SET ms = ms + excluded.ms`).bind(dayKey(row.started_at), game.slug, add));
+    }
+    await DB.batch(stmts);
     const pid = playerId || row.player_id;
     if (pid && add > 0) { await addXP(DB, pid, Math.floor(add / 60000 * XP_PER_MINUTE)); await settleReferral(DB, pid); await playGems(DB, pid, grantGems); }
     return { play: row.id, ms: row.ms + add };
@@ -166,9 +193,10 @@ export function engagement(DB, ctx = null) {
   return edgeCache(DB, 'engagement:30d', ENGAGEMENT_TTL_SEC, () => engagementFresh(DB), ctx, { memoWithoutEdge: true });
 }
 async function engagementFresh(DB) {
-  // GROUP BY +game suppresses plays_game so SQLite uses a range SEARCH on covering index plays_recent_v2(started_at, ...).
-  const rows = (await DB.prepare(`SELECT game, COUNT(*) AS plays, COUNT(DISTINCT COALESCE(player_id, id)) AS players, SUM(ms) AS ms
-    FROM plays WHERE started_at > ? GROUP BY +game`).bind(now() - 30 * DAY).all()).results;
+  // Reads pre-aggregated daily rollups via PK range seek on play_daily(day, game) instead of scanning raw plays.
+  const sinceDay = dayKey(now() - 30 * DAY);
+  const rows = (await DB.prepare(`SELECT game, SUM(plays) AS plays, SUM(players) AS players, SUM(ms) AS ms
+    FROM play_daily WHERE day >= ? GROUP BY game`).bind(sinceDay).all()).results;
   return Object.fromEntries(rows.map(r => [r.game, { plays: r.plays, players: r.players, ms: r.ms, perPlayer: r.players ? r.ms / r.players : 0 }]));
 }
 

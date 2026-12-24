@@ -79,6 +79,8 @@ const SCHEMA = [
   // Developers publish games. Anyone can become one; an invite code skips the first-game review.
   // Game studios: a name, logo, website and about text, shown on /studio/<slug> and on each of
   // their games' pages. A developer owns the studios they make; admins can edit any of them.
+  // Slugs of deleted games stay with their developer (src/dev.js deleteGame).
+  `CREATE TABLE IF NOT EXISTS deleted_games (slug TEXT PRIMARY KEY, owner_id TEXT, title TEXT, deleted_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS studios (slug TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id TEXT, logo TEXT, url TEXT, bio TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS studios_owner ON studios(owner_id)`,
   // A studio's team: RookieGamers players the studio picked, each with a role ("Lead artist").

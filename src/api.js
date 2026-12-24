@@ -446,6 +446,7 @@ export async function apiDev(req, env, DB, url, { admin = false } = {}) {
     let m;
     if (path === '/games' && method === 'GET') return json({ games: admin ? (await DB.prepare('SELECT * FROM games ORDER BY created_at').all()).results.map(dev.devGameView) : await dev.myGames(DB, pid) });
     if (path === '/games' && method === 'POST' && !admin) return json({ game: await dev.createGame(DB, pid, await readJSON(req)) }, 201);
+    if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})$/)) && method === 'DELETE') return json(await dev.deleteGame(DB, env, pid, m[1], (await readJSON(req)).confirm, admin));
     if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})$/)) && method === 'PATCH') return json({ game: await dev.updateGame(DB, pid, m[1], await readJSON(req), admin) });
     if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})\/builds$/)) && method === 'GET') return json({ builds: await dev.listBuilds(DB, pid, m[1], admin) });
     if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})\/builds\/([^/]{1,40})\/files\/(.+)$/)) && method === 'PUT') {

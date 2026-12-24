@@ -140,19 +140,38 @@
     const slug = form.dataset.edit, f = form.elements, msg = $('.msg', form), prev = $('.prev', form);
     cropInto(f.coverFile, ART, u => { prev.innerHTML = '<img alt="New key art">'; prev.firstChild.src = u; say(msg, 'New art ready. Press Save.'); });
     f.coin.onchange = () => { $('[data-payout]', form).hidden = !f.coin.checked; };
+    // Where it runs: show the link fields for linked games, and say what switching does.
+    f.kind.onchange = () => { $('[data-linkf]', form).hidden = f.kind.value !== 'linked'; $('[data-kind-note]', form).hidden = f.kind.value === form.dataset.kind; };
     const list = v => v.split(',').map(x => x.trim()).filter(Boolean);
     form.onsubmit = async e => {
       e.preventDefault(); say(msg, 'Saving...');
       const b = { title: f.title.value, blurb: f.blurb.value, tags: list(f.tags.value), color: f.color.value, devices: f.devices.value, wallet: f.wallet.value,
         scoreLabel: f.scoreLabel.value, scoreOrder: f.scoreOrder.value, multiplayer: f.multiplayer.checked, coin: f.coin.checked, socialAccounts: f.socialAccounts.checked };
       if (f.coin.checked) b.payoutWallet = f.payoutWallet.value.trim();
-      if (form.dataset.kind === 'linked') { b.url = f.url.value.trim(); b.origins = list(f.origins.value); if (!b.origins.length && /^https?:\/\//.test(b.url)) b.origins = [new URL(b.url).origin]; }
+      if (f.kind.value !== form.dataset.kind) {
+        if (f.kind.value === 'linked' && !/^https?:\/\//.test(f.url.value.trim())) { say(msg, 'Add the game link (https://...) for a linked game.', 1); f.url.focus(); return; }
+        const row = $(`.row[data-g="${slug}"]`);
+        if (row && row.dataset.live === '1' && !confirm('Switching takes the game down until you publish it again. Switch?')) { say(msg, ''); return; }
+        b.kind = f.kind.value;
+      }
+      if (f.kind.value === 'linked') { b.url = f.url.value.trim(); b.origins = list(f.origins.value); if (!b.origins.length && /^https?:\/\//.test(b.url)) b.origins = [new URL(b.url).origin]; }
       try {
         if (form._img) { await sendArt(slug, form._img); form._img = null; }
         else b.cover = f.cover.value.trim();
         await api('PATCH', '/games/' + slug, b);
         location.hash = 'g=' + slug; location.reload();
       } catch (err) { say(msg, err.message, 1); }
+    };
+  });
+
+  // Delete a game: the button unlocks once the slug is typed.
+  $$('[data-del-confirm]').forEach(inp => {
+    const b = $(`[data-del-game="${inp.dataset.delConfirm}"]`), m = $('.msg', b.parentNode);
+    inp.oninput = () => { b.disabled = inp.value.trim() !== inp.dataset.delConfirm; };
+    b.onclick = async () => {
+      b.disabled = true; say(m, 'Deleting...');
+      try { await api('DELETE', '/games/' + b.dataset.delGame, { confirm: inp.value.trim() }); location.hash = ''; location.reload(); }
+      catch (err) { say(m, err.message, 1); b.disabled = false; }
     };
   });
 

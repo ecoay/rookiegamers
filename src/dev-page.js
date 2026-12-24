@@ -53,7 +53,9 @@ ${f('title', 'Title', g.title, 'required minlength="2" maxlength="40"')}
 ${f('cover', 'Or an image link (https), or a file in your build like cover.png', g.cover)}</div></div>
 ${f('tags', 'Tags, comma separated (at least 1, up to 8, like action, puzzle, multiplayer)', (g.tags || []).join(', '), 'required')}
 <p class="muted small">Tags help match the right advertisers to your game and tie its ad revenue to your account.</p>
-${g.kind === 'linked' ? f('url', 'Game link', g.url, 'placeholder="https://"') + f('origins', 'Sites allowed to use your key (comma separated)', (g.origins || []).join(', ')) : ''}
+${sel('kind', 'Where it runs', g.kind, [['hosted', 'Uploaded to RookieGamers (by my AI or the CLI)'], ['linked', 'At its own link (my site, Vercel, itch...)']])}
+<p class="muted small" data-kind-note hidden>Switching changes where players load the game from.${g.live ? ' It takes the game down until you publish it again.' : ''}${g.kind === 'hosted' ? ' Your uploaded builds are kept in case you switch back.' : ''}</p>
+<div data-linkf${g.kind === 'linked' ? '' : ' hidden'}>${f('url', 'Game link', g.url, 'placeholder="https://"') + f('origins', 'Sites allowed to use your key (comma separated)', (g.origins || []).join(', '))}</div>
 <div class="two">${f('color', 'Card color', hex(g.color), 'type="color"')}
 ${sel('devices', 'Plays on', g.devices || 'both', [['both', 'Phone and computer'], ['desktop', 'Computer'], ['mobile', 'Phone']])}</div>
 ${sel('wallet', 'Crypto wallet', g.wallet || 'none', [['none', 'Not used'], ['optional', 'Optional (unlocks extras)'], ['required', 'Required (Web3 Arcade, 18+)']])}
@@ -98,6 +100,10 @@ ${sec('edit', 'wand', 'Edit details', 'Title, description, key art, tags, link a
 ${sec('clips', 'film', 'Clips', m ? `Short gameplay clips for ads and the game page${m.clipCount ? ` · ${m.clipCount}` : ''}` : 'Short gameplay clips', m ? m.clipsHTML : '')}
 ${sec('store', 'bag', 'Store products', m ? `Items players can buy in the game${m.productCount ? ` · ${m.productCount}` : ''}` : 'Items players can buy', m ? m.storeHTML : '')}
 ${sec('ads', 'mega', 'Ads', m ? m.adsLabel : 'The ad loop', m ? m.adsHTML : '')}
+${sec('delete', 'trash', 'Delete game', 'Remove it for good, published or not', `<p>This deletes ${esc(g.title)} for good: its listing, builds, key art, clips, store products, leaderboards, saves, reviews and stats. Money it earned and players' Hall of Fame finishes are kept, and you can reuse the link name <b>${esc(g.slug)}</b> for a new game.</p>
+<p class="muted small">Picked uploaded or linked by mistake? You don't need to delete it: change Where it runs in Edit details.</p>
+<label class="delc">Type ${esc(g.slug)} to confirm<input data-del-confirm="${esc(g.slug)}" autocomplete="off" spellcheck="false"></label>
+<div class="acts"><button class="btn ghost small" type="button" data-del-game="${esc(g.slug)}" disabled>Delete game</button><span class="msg" role="status"></span></div>`)}
 </section>`;
 }
 

@@ -150,3 +150,9 @@
 .fbi pre { white-space: pre-wrap; font-size: 12px; max-height: 220px; overflow: auto; }
 .fbf { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .fbf input { flex: 1; min-width: 180px; }
+
+/* Edit details: the link fields only show for linked games. Delete game: the confirm box. */
+.gf [data-linkf]:not([hidden]) { display: flex; flex-direction: column; gap: 12px; }
+.sec .delc { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); max-width: 320px; margin-bottom: 8px; }
+.sec .delc input { background: var(--panel2); border: 1.5px solid var(--line2); border-radius: 10px; padding: 8px 10px; color: var(--text); font: inherit; }
+.sec [data-del-game]:not(:disabled) { color: #ffb4a3; border-color: #ffb4a366; }

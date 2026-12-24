@@ -30,6 +30,7 @@ export async function deleteAccount(DB, pid) {
     by('DELETE FROM dev_keys WHERE player_id = ?'),
     by('DELETE FROM developers WHERE player_id = ?'),
     by('UPDATE plays SET player_id = NULL WHERE player_id = ?'),
+    by('DELETE FROM play_daily_players WHERE actor = ?'),
     DB.prepare("UPDATE hall SET player_id = ?, name = 'Deleted player' WHERE player_id = ?").bind(GONE, pid),
     by("UPDATE players SET referred_by = NULL WHERE referred_by = ?"),
     // Community: reviews, comments, looking-for-players posts and match invites go; bug reports stay

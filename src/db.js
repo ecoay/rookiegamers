@@ -8,6 +8,7 @@ import { FRAME } from './frames.js';
 import { edgeCache, invalidateCache } from './cache.js';
 
 const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS twitch_bot_authorizations (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS twitch_bot_identity (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), user_id TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS twitch_bot_channels (id TEXT PRIMARY KEY, login TEXT, display_name TEXT,
@@ -99,9 +100,14 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS plays_game_v2 ON plays(game, started_at, player_id, ms, last_at)`,
   `CREATE INDEX IF NOT EXISTS plays_player_game ON plays(player_id, game, last_at, ms, started_at)`,
   `CREATE INDEX IF NOT EXISTS plays_player_last ON plays(player_id, last_at, ms, game)`,
-  // The 30-day engagement scan (front page) and the daily XP cap read plays by time.
-  `CREATE INDEX IF NOT EXISTS plays_recent_v2 ON plays(started_at, game, player_id, id, ms)`,
+  // Covering index for recent-activity queries ordered by last_at DESC, and the daily XP cap index.
+  `CREATE INDEX IF NOT EXISTS plays_last_at ON plays(last_at, game, player_id, started_at, ms)`,
   `CREATE INDEX IF NOT EXISTS plays_player_time_v2 ON plays(player_id, started_at, ms)`,
+  // Pre-aggregated daily play rollups so engagement() reads tens of rows instead of scanning plays.
+  `CREATE TABLE IF NOT EXISTS play_daily (day TEXT NOT NULL, game TEXT NOT NULL, plays INTEGER NOT NULL DEFAULT 0,
+    players INTEGER NOT NULL DEFAULT 0, ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, game)) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS play_daily_players (day TEXT NOT NULL, game TEXT NOT NULL, actor TEXT NOT NULL,
+    PRIMARY KEY (day, game, actor)) WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS scores (game TEXT NOT NULL, month TEXT NOT NULL, player_id TEXT NOT NULL, score INTEGER NOT NULL,
     at INTEGER NOT NULL, PRIMARY KEY (game, month, player_id))`,
   `CREATE INDEX IF NOT EXISTS scores_rank ON scores(game, month, score)`,
@@ -225,9 +231,25 @@ export async function migrate(DB) {
   for (const c of COLUMNS) { try { await DB.prepare(c).run(); } catch (e) { if (!/duplicate column/i.test(String(e && e.message))) throw e; } }
   await DB.prepare('CREATE INDEX IF NOT EXISTS players_referred ON players(referred_by)').run();
   await DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS studios_domain ON studios(domain)').run();
-  // Drop superseded non-covering plays indexes so D1 doesn't maintain redundant copies on writes.
-  for (const old of ['plays_game', 'plays_player', 'plays_recent', 'plays_player_time']) {
+  // Drop superseded plays indexes so D1 doesn't maintain redundant copies on writes.
+  for (const old of ['plays_game', 'plays_player', 'plays_recent', 'plays_player_time', 'plays_recent_v2']) {
     await DB.prepare(`DROP INDEX IF EXISTS ${old}`).run();
+  }
+  // One-time atomic backfill of play_daily rollups from historical plays rows.
+  const backfilled = await DB.prepare("SELECT value FROM meta WHERE key = 'play_daily_backfill'").first();
+  if (!backfilled) {
+    await DB.batch([
+      DB.prepare('DELETE FROM play_daily'),
+      DB.prepare('DELETE FROM play_daily_players'),
+      DB.prepare(`INSERT INTO play_daily (day, game, plays, players, ms)
+        SELECT strftime('%Y-%m-%d', started_at / 1000, 'unixepoch') AS day, game, COUNT(*),
+          COUNT(DISTINCT COALESCE(player_id, id)), COALESCE(SUM(ms), 0)
+        FROM plays GROUP BY day, game`),
+      DB.prepare(`INSERT OR IGNORE INTO play_daily_players (day, game, actor)
+        SELECT DISTINCT strftime('%Y-%m-%d', started_at / 1000, 'unixepoch') AS day, game, player_id
+        FROM plays WHERE player_id IS NOT NULL`),
+      DB.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('play_daily_backfill', '1')"),
+    ]);
   }
   await migrateMoney(DB);
   // Developers who already have a live game were approved before the review queue existed.
@@ -286,6 +308,7 @@ export function db(env) {
 
 export const now = () => Date.now();
 export const DAY = 24 * 3600 * 1000;
+export const dayKey = (t = now()) => new Date(t).toISOString().slice(0, 10);
 export const monthKey = (t = now()) => new Date(t).toISOString().slice(0, 7);
 export function prevMonth(m) { const [y, mo] = m.split('-').map(Number); return monthKey(Date.UTC(y, mo - 2, 15)); }
 export function monthLabel(m) { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, 15)).toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }); }

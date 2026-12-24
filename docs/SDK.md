@@ -434,7 +434,7 @@ All calls take `Authorization: Bearer rgk_...` (make a key at `rookiegamers.com/
 | --- | --- |
 | `GET /api/dev/games` | Your games |
 | `POST /api/dev/games` | Create a game: `{ slug, title, kind, blurb, tags, url, origins, devices, multiplayer, scoreLabel, scoreOrder, scoreMode, maxScore, cover, color, studio, socialAccounts }`. `tags` needs at least one tag (they match advertisers to the game and tie its ad revenue to your account); publishing an untagged game fails until it has one. |
-| `PATCH /api/dev/games/<slug>` | Change any of those fields |
+| `PATCH /api/dev/games/<slug>` | Change any of those fields. Changing `kind` (uploaded `hosted` or `linked`, which needs `url`) takes a live game down until you publish again |
 | `PUT /api/dev/games/<slug>/cover` | Upload cover art (raw PNG, JPEG, WebP, GIF or AVIF body, up to 5 MB). Covers show at 16:9, so 1280 by 720 is ideal |
 | `GET /api/dev/studios` | Your game studios |
 | `POST /api/dev/studios` | Create or update a studio: `{ slug, name, url, bio, links: [{ title, url, blurb }] }`. Its page is `rookiegamers.com/studio/<slug>` |
@@ -449,6 +449,7 @@ All calls take `Authorization: Bearer rgk_...` (make a key at `rookiegamers.com/
 | `GET /api/dev/inbox?game=&status=&kind=` | Player bug reports and feedback for your games. `status`: `open` (new and seen), `new`, `seen`, `fixed`, `closed` |
 | `POST /api/dev/inbox/<id>` | `{ status, reply }`: mark a report and reply to the player |
 | `POST /api/dev/games/<slug>/unpublish` | Take the game down |
+| `DELETE /api/dev/games/<slug>` | Delete the game for good: `{ confirm: "<slug>" }`. Its builds, cover, clips, products, boards, saves, reviews and stats go; money records and Hall of Fame finishes stay, and the slug stays yours |
 | `GET /api/dev/hackathons` | Hackathons taking entries, and where your games are entered (with share links) |
 | `POST /api/dev/games/<slug>/hackathon` | Enter the game in a hackathon: `{ hackathon }`. Hackathon only, never the main site; waits for approval |
 | `POST /api/dev/games/<slug>/hackathon/withdraw` | Take the game back out of a hackathon: `{ hackathon }`. Its votes are deleted; the game is unchanged |

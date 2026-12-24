@@ -155,6 +155,9 @@ export async function createGame(DB, pid, b) {
   const slug = String(b.slug || '').toLowerCase();
   if (!SLUG_RE.test(slug) || RESERVED.has(slug)) fail(400, 'Pick a slug of 1 to 32 lowercase letters, numbers and dashes, like "sky-harvest".');
   if (await getGame(DB, slug)) fail(409, `The slug "${slug}" is taken. Try another.`);
+  // A deleted game's slug stays with its developer (money records and Hall of Fame finishes still name it).
+  const gone = await DB.prepare('SELECT owner_id FROM deleted_games WHERE slug = ?').bind(slug).first();
+  if (gone && gone.owner_id !== pid) fail(409, `The slug "${slug}" is taken. Try another.`);
   const n = await DB.prepare('SELECT COUNT(*) AS n FROM games WHERE owner_id = ?').bind(pid).first();
   if (n.n >= MAX_GAMES) fail(400, `Developers can have up to ${MAX_GAMES} games for now.`);
   const kind = b.kind === 'linked' ? 'linked' : 'hosted';
@@ -166,8 +169,41 @@ export async function createGame(DB, pid, b) {
   const dev = await DB.prepare('SELECT name FROM developers WHERE player_id = ?').bind(pid).first();
   const cols = { slug, kind, developer: dev?.name || 'developer', owner_id: pid, live: 0, released_at: now(), created_at: now(), ...f };
   await DB.prepare(`INSERT INTO games (${Object.keys(cols).join(', ')}) VALUES (${Object.keys(cols).map(() => '?').join(', ')})`).bind(...Object.values(cols)).run();
+  if (gone) await DB.prepare('DELETE FROM deleted_games WHERE slug = ?').bind(slug).run();
   await invalidateGamesCache(DB);
   return devGameView(await getGame(DB, slug));
+}
+
+// Delete a game for good, draft or published. The caller repeats the slug in confirm, so a stray
+// request can't do it. Gone: the listing, its builds, cover and clip files, store products, boards,
+// saves, reviews, comments, reports, stats and hackathon entries. Kept: money records (ledger, orders,
+// purchases, ad reports), players' Hall of Fame finishes and titles. The slug is kept for this
+// developer, who can make a new game with it.
+const GAME_TABLES = ['builds', 'products', 'clips', 'scores', 'saves', 'game_xp', 'submits', 'reviews', 'comments', 'feedback', 'lfg',
+  'match_invites', 'encounters', 'hackathon_votes', 'hackathon_entries', 'shares', 'plays', 'play_daily', 'play_daily_players', 'ad_progress'];
+export async function deleteGame(DB, env, pid, slug, confirm, admin = false) {
+  const g = await ownGame(DB, pid, slug, admin);
+  if (String(confirm || '') !== g.slug) fail(400, `To delete ${g.title}, send { "confirm": "${g.slug}" }.`);
+  const clipIds = (await DB.prepare('SELECT id FROM clips WHERE game = ?').bind(g.slug).all()).results.map(r => r.id);
+  await DB.batch([
+    ...GAME_TABLES.map(t => DB.prepare(`DELETE FROM ${t} WHERE game = ?`).bind(g.slug)),
+    DB.prepare('INSERT OR REPLACE INTO deleted_games (slug, owner_id, title, deleted_at) VALUES (?, ?, ?, ?)').bind(g.slug, g.owner_id || pid, g.title, now()),
+    DB.prepare('DELETE FROM games WHERE slug = ?').bind(g.slug),
+  ]);
+  await invalidateGamesCache(DB);
+  if (env?.GAMES) {
+    const keys = clipIds.map(id => `_clips/${id}.mp4`);
+    for (const prefix of [`${g.slug}/`, `_covers/${g.slug}/`, `_thumbs/_covers/${g.slug}/`]) {
+      let cursor;
+      do {
+        const r = await env.GAMES.list({ prefix, cursor });
+        keys.push(...r.objects.map(o => o.key));
+        cursor = r.truncated ? r.cursor : undefined;
+      } while (cursor);
+    }
+    for (let i = 0; i < keys.length; i += 1000) await env.GAMES.delete(keys.slice(i, i + 1000));
+  }
+  return { deleted: true, slug: g.slug };
 }
 
 export async function updateGame(DB, pid, slug, b, admin = false) {
@@ -175,7 +211,18 @@ export async function updateGame(DB, pid, slug, b, admin = false) {
   const f = cleanGame(b, g, admin);
   if (b.studio !== undefined) f.studio = await checkStudio(DB, pid, b.studio, admin);
   if (admin && b.developer !== undefined) f.developer = cleanText(b.developer, 40);
-  if (admin && b.kind !== undefined) f.kind = b.kind === 'linked' ? 'linked' : 'hosted';
+  // Owners can switch a game between uploaded ('hosted') and linked, say after picking the wrong one
+  // when adding it. A live game goes off the portal (and a game in review leaves the queue) until it's
+  // published again, so what players get always passed the publish checks. Builds are kept, so
+  // switching back to uploaded can publish an earlier build.
+  if (b.kind !== undefined) {
+    const kind = b.kind === 'linked' ? 'linked' : 'hosted';
+    if (kind !== g.kind) {
+      f.kind = kind;
+      if (kind === 'linked' && !f.origins && !safeJSON(g.origins, []).length) f.origins = JSON.stringify([new URL(f.url ?? g.url).origin]);
+      if (!admin) { f.live = 0; if (g.review === 'pending') { f.review = null; f.review_version = null; } }
+    }
+  }
   // Featuring is the portal's call, not the developer's. The most recently featured game shows first.
   if (admin && b.featured !== undefined) f.featured_at = b.featured ? (g.featured_at || now()) : null;
   if (!Object.keys(f).length) return devGameView(g);

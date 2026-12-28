@@ -215,6 +215,8 @@ const COLUMNS = [
   // submit_close: when developers stop entering games (voting can run on after it, until vote_close).
   'ALTER TABLE hackathons ADD COLUMN submit_close INTEGER',
   'ALTER TABLE hackathon_entries ADD COLUMN submitted_by TEXT',
+  // The admin's call once voting closes: 1 = winner, 2 and 3 = runners-up, 4 = honorable mention.
+  'ALTER TABLE hackathon_entries ADD COLUMN place INTEGER',
   // Studio outside links (src/dev.js linkAllowed). site_ok: an admin approved the studio's website as
   // its own (null: from before approvals; 0: waiting or refused). hidden_at: an admin took the studio
   // page down (data kept).
@@ -389,7 +391,7 @@ export const getGame = (DB, slug) => DB.prepare('SELECT * FROM games WHERE slug 
 // It stays off the catalog, search and sitemap. Hosted entries play their live build or, if they
 // have none yet, their newest upload.
 export async function inHackathon(DB, slug) {
-  return !!await DB.prepare("SELECT 1 FROM hackathon_entries e JOIN hackathons h ON h.slug = e.hackathon WHERE e.game = ? AND e.status = 'approved' AND h.published = 1 AND (h.keep_open = 1 OR h.vote_close IS NULL OR h.vote_close > ?) LIMIT 1").bind(slug, now()).first();
+  return !!await DB.prepare("SELECT 1 FROM hackathon_entries e JOIN hackathons h ON h.slug = e.hackathon WHERE e.game = ? AND e.status = 'approved' AND h.published = 1 AND (h.keep_open = 1 OR e.place IS NOT NULL OR h.vote_close IS NULL OR h.vote_close > ?) LIMIT 1").bind(slug, now()).first();
 }
 export async function playableGame(DB, slug) {
   const g = await getGame(DB, slug);

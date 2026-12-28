@@ -43,6 +43,28 @@ function length(h) {
   const vote = h.submit_close && h.vote_close > h.submit_close ? `${span(h.vote_close - h.submit_close)[2]} of voting` : '';
   return { short: `${s} jam`, big: `${b} jam`, vote };
 }
+// Winners the admin picked once voting closed: the winner big, then the runners-up.
+const PLACE = { 1: 'Winner', 2: '2nd place', 3: '3rd place', 4: 'Honorable mention' };
+const rating = e => e.votes ? `${e.avg.toFixed(1)}★ · ${plural(e.votes, 'vote')}` : 'No votes';
+const playable = (e, h) => e.live || h.keep_open || e.place;
+function winnerCard(e, h) {
+  return `<article class="win"><a class="wart" href="/play/${esc(e.slug)}" style="--c:${hex(e.color)}">${(() => { const img = sizedSrc(coverSrc(e), 1280); return img ? `<img src="${esc(img)}" alt="">` : `<span class="poster">${esc(e.title)}</span>`; })()}<span class="trophy">🏆 Winner</span></a>
+<div class="wb"><span class="kick">${esc(h.title)} winner</span><h3>${esc(e.title)}</h3><p class="by">by ${esc(e.developer)}</p>${e.blurb ? `<p>${esc(e.blurb)}</p>` : ''}
+<div class="wst"><span>${icon('star')}${rating(e)}</span><span>${icon('pad')}${plural(e.plays, 'play')}</span>${h.prize ? `<span class="pill-p">Prize: ${esc(h.prize)}</span>` : ''}</div>
+${playable(e, h) ? `<a class="b lime big" href="/play/${esc(e.slug)}">${icon('play')}<span>Play the winner</span></a>` : ''}</div></article>`;
+}
+function placeCard(e, h) {
+  return `<article class="rup p${e.place}"><a href="/play/${esc(e.slug)}">${art(e)}<span class="medal">${PLACE[e.place]}</span></a><div><h3>${esc(e.title)}</h3><p class="by">by ${esc(e.developer)}</p><small>${rating(e)}</small></div></article>`;
+}
+// The results block for a closed hackathon whose winners were picked. Returns '' when none were.
+function results(ents, h) {
+  const placed = ents.filter(e => e.place).sort((a, b) => a.place - b.place);
+  if (!placed.length) return '';
+  const win = placed.find(e => e.place === 1), rest = placed.filter(e => e.place !== 1);
+  return `${win ? `<section class="sec"><div class="sh2"><h2>The winner</h2></div>${winnerCard(win, h)}</section>` : ''}
+${rest.length ? `<section class="sec"><div class="sh2"><h2>Runners-up</h2></div><div class="rups">${rest.map(e => placeCard(e, h)).join('')}</div></section>` : ''}`;
+}
+
 const STATE = { upcoming: ['Soon', 'soon'], voting: ['Open', 'open'], closed: ['Closed', 'closed'] };
 
 function art(g, cls = 'cv') {
@@ -54,7 +76,7 @@ function art(g, cls = 'cv') {
 async function entryStats(DB, hackSlugs, me) {
   if (!hackSlugs.length) return [];
   const q = hackSlugs.map(() => '?').join(',');
-  const rows = (await DB.prepare(`SELECT g.*, e.hackathon, e.added_at FROM hackathon_entries e JOIN games g ON g.slug = e.game WHERE e.hackathon IN (${q}) AND e.status = 'approved' ORDER BY e.added_at DESC`).bind(...hackSlugs).all()).results;
+  const rows = (await DB.prepare(`SELECT g.*, e.hackathon, e.added_at, e.place FROM hackathon_entries e JOIN games g ON g.slug = e.game WHERE e.hackathon IN (${q}) AND e.status = 'approved' ORDER BY e.added_at DESC`).bind(...hackSlugs).all()).results;
   if (!rows.length) return [];
   const games = [...new Set(rows.map(r => r.slug))], gq = games.map(() => '?').join(',');
   const [votes, plays, notes, mine, played] = await Promise.all([
@@ -214,14 +236,22 @@ export async function hackathonsPage(DB, req) {
     return `<article class="ch" data-votes="${h.votes}" data-new="${h.created_at}" data-close="${p === 'closed' ? 9e15 : h.vote_close || 8e15}"><a class="chart" href="/hackathon/${esc(h.slug)}" style="--c:${hex(first?.color)}">${first && coverSrc(first) ? `<img src="${esc(sizedSrc(coverSrc(first), 640))}" alt="" loading="lazy">` : `<span class="poster">${esc(h.title)}</span>`}</a>
 <div class="chb"><h3>${esc(h.title)}</h3><p>${esc((h.blurb || '').split('\n')[0] || 'Make something weird.')}</p><div class="pills">${L ? `<span class="pill-g">${SVG.bolt}${esc(L.short)}</span>${L.vote ? `<span class="pill-g">${icon('star')}${esc(L.vote)}</span>` : ''}` : ''}<span class="pill-s ${sc}">${sl}</span>${h.prize ? `<span class="pill-p">${esc(h.prize)}</span>` : ''}</div>${p !== 'closed' && dateLine(h) ? `<p class="dates">${dateLine(h)}</p>` : ''}
 <div class="chf"><span class="st">${icon('cube')}${plural(h.entries, 'entry', 'entries')}</span><a class="b lime sm" href="/hackathon/${esc(h.slug)}"><span>View hackathon</span>${icon('chev', 'sm')}</a></div></div></article>`; };
-  const sorted = [...hacks].sort((a, b) => b.votes - a.votes || (b.last || 0) - (a.last || 0));
+  const past = hacks.filter(h => phase(h, n) === 'closed').sort((a, b) => (b.vote_close || 0) - (a.vote_close || 0));
+  const current = live.length ? live : [];
+  const sorted = [...current].sort((a, b) => b.votes - a.votes || (b.last || 0) - (a.last || 0));
+  const placed = past.length ? await entryStats(DB, past.map(h => h.slug), null) : [];
+  const pastCard = h => { const mine = placed.filter(e => e.hackathon === h.slug && e.place).sort((a, b) => a.place - b.place), win = mine.find(e => e.place === 1), rest = mine.filter(e => e.place !== 1);
+    return `<article class="past"><a class="pa" href="/hackathon/${esc(h.slug)}">${win ? art(win) : `<span class="cv" style="--c:#8f6bff"><span class="poster">${esc(h.title)}</span></span>`}${win ? '<span class="trophy">🏆 Winner</span>' : ''}</a>
+<div><h3><a href="/hackathon/${esc(h.slug)}">${esc(h.title)}</a></h3>${win ? `<p class="pw"><b>${esc(win.title)}</b> by ${esc(win.developer)}</p>` : `<p class="mut">${plural(h.entries, 'entry', 'entries')} · results are in</p>`}
+${rest.length ? `<p class="mut small">${rest.map(e => `${PLACE[e.place]}: ${esc(e.title)}`).join(' · ')}</p>` : ''}<a class="b out sm" href="/hackathon/${esc(h.slug)}"><span>See results</span>${icon('chev', 'sm')}</a></div></article>`; };
   const body = `<div class="hkgrid"><div class="hkmain">
 <section class="hero2"><div class="ht"><h1>Build weird.<br><span class="ul">Play together.</span></h1><p>Jam a game. Let the community break it.<br>Play the entries, vote, and tell the devs what you found.</p>
 <div class="cta2">${me ? `<button class="b lime big" type="button" data-open="hostDlg">${icon('plus')}<span>Host a hackathon</span></button>` : `<a class="b lime big" href="/signin?next=${encodeURIComponent('/hackathons#host')}">${icon('plus')}<span>Host a hackathon</span></a>`}<a class="b out big" href="#playtest">${icon('pad')}<span>Find a game to test</span></a></div></div>
 ${collage(ents.filter(e => coverSrc(e)).concat(ents.filter(e => !coverSrc(e))))}
 <div class="stats"><span>${SVG.bolt}<b>${live.length}</b><small>active ${live.length === 1 ? 'hackathon' : 'hackathons'}</small></span><span>${icon('cube')}<b>${compact(ents.length)}</b><small>playable entries</small></span><span>${icon('users')}<b>${compact(testersN)}</b><small>community testers</small></span></div></section>
-<section class="sec"><div class="sh2"><h2>Hackathons worth losing sleep over</h2>${hacks.length > 1 ? `<div class="tabs2" role="group" aria-label="Sort"><button type="button" class="on" data-sort="votes" aria-pressed="true">Trending</button><button type="button" data-sort="new" aria-pressed="false">New</button><button type="button" data-sort="close" aria-pressed="false">Closing soon</button></div>` : ''}</div>
-${hacks.length ? `<div class="chs" id="chs">${sorted.map(chCard).join('')}</div>` : '<p class="empty2">No hackathons yet. The first one is on its way.</p>'}</section>
+<section class="sec"><div class="sh2"><h2>Hackathons worth losing sleep over</h2>${sorted.length > 1 ? `<div class="tabs2" role="group" aria-label="Sort"><button type="button" class="on" data-sort="votes" aria-pressed="true">Trending</button><button type="button" data-sort="new" aria-pressed="false">New</button><button type="button" data-sort="close" aria-pressed="false">Closing soon</button></div>` : ''}</div>
+${sorted.length ? `<div class="chs" id="chs">${sorted.map(chCard).join('')}</div>` : `<p class="empty2">${hacks.length ? 'No hackathon running right now. The next one is on its way.' : 'No hackathons yet. The first one is on its way.'}</p>`}</section>
+${past.length ? `<section class="sec" id="past"><div class="sh2"><h2>Past hackathons</h2></div><div class="pasts">${past.map(pastCard).join('')}</div></section>` : ''}
 <section class="sec" id="playtest"><div class="sh2"><h2>Playtest something new</h2></div>
 ${ents.length ? `<div class="pcs">${ents.slice(0, 12).map(e => playCard(e, H[e.hackathon], { me, showHack: hacks.length > 1 })).join('')}</div>` : '<p class="empty2">Entries show up here as soon as they are added.</p>'}</section>
 </div>
@@ -270,9 +300,9 @@ ${waitingMine.length ? `<p class="waitn">Waiting for approval: ${waitingMine.map
 ${collage(ents.filter(e => coverSrc(e)).concat(ents.filter(e => !coverSrc(e))))}
 <div class="stats"><span>${icon('cube')}<b>${ents.length}</b><small>${ents.length === 1 ? 'entry' : 'entries'}</small></span><span>${icon('star')}<b>${compact(votesN)}</b><small>votes</small></span><span>${icon('users')}<b>${compact(testersN)}</b><small>testers</small></span></div></section>
 ${amJudge ? '<div class="judge">You\'re a judge. Your votes count on the judges\' board.</div>' : ''}
-${p === 'closed' ? `<section class="sec"><div class="sh2"><h2>Results</h2></div><div class="pods">${podium('judge', 'Judges\' pick')}${podium('audience', 'Audience pick')}</div></section>` : ''}
-<section class="sec" id="entries"><div class="sh2"><h2>${p === 'closed' ? 'The entries' : 'Play, then vote'}</h2><p class="mut">${p === 'closed' ? 'Judges and the audience voted on separate boards, 1 to 5 stars.' : `Play an entry, then give it 1 to 5 stars. You earn ${TEST_GEMS.vote} gems for each game you test and ${TEST_GEMS.note} more for a helpful comment (up to ${TEST_GEMS.day} a day). Results go up when voting closes.`}</p></div>
-${ents.length ? `<div class="pcs">${ents.map(e => playCard(e, h, { vote: true, me })).join('')}</div>` : '<p class="empty2">No entries yet.</p>'}</section>
+${p === 'closed' ? (results(ents, h) || `<section class="sec"><div class="sh2"><h2>Results</h2></div><div class="pods">${podium('judge', 'Judges\' pick')}${podium('audience', 'Audience pick')}</div></section>`) : ''}
+${p === 'closed' && ents.length && ents.every(e => e.place) ? '' : `<section class="sec" id="entries"><div class="sh2"><h2>${p === 'closed' ? (ents.some(e => e.place) ? 'Other competitors' : 'The entries') : 'Play, then vote'}</h2><p class="mut">${p === 'closed' ? 'Judges and the audience voted on separate boards, 1 to 5 stars.' : `Play an entry, then give it 1 to 5 stars. You earn ${TEST_GEMS.vote} gems for each game you test and ${TEST_GEMS.note} more for a helpful comment (up to ${TEST_GEMS.day} a day). Results go up when voting closes.`}</p></div>
+${(p === 'closed' ? ents.filter(e => !e.place) : ents).length ? `<div class="pcs">${(p === 'closed' ? ents.filter(e => !e.place) : ents).map(e => playCard(e, h, { vote: true, me })).join('')}</div>` : `<p class="empty2">${ents.length ? 'Every entry placed.' : 'No entries yet.'}</p>`}</section>`}
 </div>
 <aside class="hkside">${clock(h, n)}
 <section class="side feed"><h2>${SVG.dot}Happening now</h2>${fd.length ? `<ul>${fd.map(feedItem).join('')}</ul>` : '<p class="mut">Votes and comments show up here live.</p>'}</section>

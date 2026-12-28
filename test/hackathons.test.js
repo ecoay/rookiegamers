@@ -308,3 +308,20 @@ test('hackathons: admin picks the winner and runners-up; closed pages show them 
   assert.match(hub, /<b>Winner Game<\/b> by dev/);
   assert.match(hub, /2nd place: Silver Game/);
 });
+
+test('hackathons: the hub playtest list shows only running hackathons', async () => {
+  const { DB, t } = await setup();
+  const SITE = 'https://rg.test', env = { DB, SITE_URL: SITE, ASSETS: { fetch: async () => new Response('', { status: 404 }) } };
+  for (const [s, title] of [['oldg', 'Old Entry Game'], ['newg', 'New Entry Game']]) await DB.prepare("INSERT INTO games (slug, title, kind, url, developer, live, released_at, created_at) VALUES (?, ?, 'linked', 'https://example.com/', 'dev', 1, ?, ?)").bind(s, title, t, t).run();
+  await admin(DB, 'POST', '', { slug: 'old', title: 'Old Jam', voteOpen: t - 9 * 86400e3, voteClose: t - 86400e3, published: true });
+  await admin(DB, 'POST', '/old/entries', { games: ['oldg'] });
+  let hub = await (await worker.fetch(new Request(SITE + '/hackathons'), env, { waitUntil() {} })).text();
+  const pt0 = hub.slice(hub.indexOf('id="playtest"'));
+  assert.doesNotMatch(pt0.slice(0, pt0.indexOf('</section>')), /Old Entry Game/);
+  await admin(DB, 'POST', '', { slug: 'new', title: 'New Jam', voteOpen: t - 1000, voteClose: t + 86400e3, published: true });
+  await admin(DB, 'POST', '/new/entries', { games: ['newg'] });
+  hub = await (await worker.fetch(new Request(SITE + '/hackathons'), env, { waitUntil() {} })).text();
+  const pt = hub.slice(hub.indexOf('id="playtest"'));
+  assert.match(pt.slice(0, pt.indexOf('</section>')), /New Entry Game/);
+  assert.doesNotMatch(pt.slice(0, pt.indexOf('</section>')), /Old Entry Game/);
+});

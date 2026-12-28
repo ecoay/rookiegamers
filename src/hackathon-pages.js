@@ -220,7 +220,8 @@ export async function hackathonsPage(DB, req) {
   const hacks = (await DB.prepare(`SELECT h.*, (SELECT COUNT(*) FROM hackathon_entries e WHERE e.hackathon = h.slug AND e.status = 'approved') AS entries,
     (SELECT COUNT(*) FROM hackathon_votes v WHERE v.hackathon = h.slug) AS votes, (SELECT MAX(at) FROM hackathon_votes v WHERE v.hackathon = h.slug) AS last FROM hackathons h WHERE h.published = 1`).all()).results;
   const live = hacks.filter(h => phase(h, n) !== 'closed');
-  const show = live.length ? live : hacks;
+  // Only running hackathons feed the playtest list; finished ones live under Past hackathons.
+  const show = live;
   const [ents, testersN, fd] = await Promise.all([entryStats(DB, show.map(h => h.slug), me),
     DB.prepare('SELECT COUNT(DISTINCT v.player_id) AS n FROM hackathon_votes v JOIN hackathons h ON h.slug = v.hackathon WHERE h.published = 1').first().then(r => r?.n || 0),
     feed(DB, hacks.map(h => h.slug))]);
@@ -253,7 +254,7 @@ ${collage(ents.filter(e => coverSrc(e)).concat(ents.filter(e => !coverSrc(e))))}
 ${sorted.length ? `<div class="chs" id="chs">${sorted.map(chCard).join('')}</div>` : `<p class="empty2">${hacks.length ? 'No hackathon running right now. The next one is on its way.' : 'No hackathons yet. The first one is on its way.'}</p>`}</section>
 ${past.length ? `<section class="sec" id="past"><div class="sh2"><h2>Past hackathons</h2></div><div class="pasts">${past.map(pastCard).join('')}</div></section>` : ''}
 <section class="sec" id="playtest"><div class="sh2"><h2>Playtest something new</h2></div>
-${ents.length ? `<div class="pcs">${ents.slice(0, 12).map(e => playCard(e, H[e.hackathon], { me, showHack: hacks.length > 1 })).join('')}</div>` : '<p class="empty2">Entries show up here as soon as they are added.</p>'}</section>
+${ents.length ? `<div class="pcs">${ents.slice(0, 12).map(e => playCard(e, H[e.hackathon], { me, showHack: hacks.length > 1 })).join('')}</div>` : '<p class="empty2">New entries show up here when the next hackathon starts. Past entries are with their hackathon below.</p>'}</section>
 </div>
 <aside class="hkside">${featured ? clock(featured, n) : ''}
 ${mineReq.length ? `<section class="side mine" id="mine"><h2>${icon('star')}Your hackathons</h2>${mineReq.map(r => { const [l, c] = REVIEW[r.review] || REVIEW.approved; return `<div class="mr"><a href="/hackathon/${esc(r.slug)}">${esc(r.title)}</a><span class="pills"><span class="pill-s ${c}">${l}</span></span>${r.review === 'rejected' && r.review_note ? `<p class="mut">${esc(r.review_note)}</p>` : ''}</div>`; }).join('')}</section>` : ''}

@@ -284,3 +284,27 @@ test('hackathons: developers withdraw their own entry; admins remove any entry',
   assert.equal((await admin(DB, 'DELETE', '/jam/entries/other')).status, 200);
   assert.equal(await DB.prepare("SELECT 1 FROM hackathon_entries WHERE game = 'other'").first(), null);
 });
+
+test('hackathons: admin picks the winner and runners-up; closed pages show them first, past hackathons on the hub', async () => {
+  const { DB, t } = await setup();
+  const SITE = 'https://rg.test', env = { DB, SITE_URL: SITE, ASSETS: { fetch: async () => new Response('', { status: 404 }) } };
+  const go = path => worker.fetch(new Request(SITE + path), env, { waitUntil() {} });
+  for (const [s, title] of [['w1', 'Winner Game'], ['w2', 'Silver Game'], ['w3', 'Other Game']]) await DB.prepare("INSERT INTO games (slug, title, kind, url, developer, live, released_at, created_at) VALUES (?, ?, 'linked', 'https://example.com/', 'dev', 0, ?, ?)").bind(s, title, t, t).run();
+  await admin(DB, 'POST', '', { slug: 'old', title: 'Old Jam', voteOpen: t - 9 * 86400e3, voteClose: t - 86400e3, published: true });
+  await admin(DB, 'POST', '/old/entries', { games: ['w1', 'w2', 'w3'] });
+  assert.equal((await admin(DB, 'POST', '/old/place/w1', { place: 9 })).status, 400);
+  await admin(DB, 'POST', '/old/place/w2', { place: 1 });
+  await admin(DB, 'POST', '/old/place/w1', { place: 1 });
+  assert.equal((await DB.prepare("SELECT place FROM hackathon_entries WHERE game = 'w2'").first()).place, null, 'one winner');
+  await admin(DB, 'POST', '/old/place/w2', { place: 2 });
+  const page = await (await go('/hackathon/old')).text();
+  assert.ok(page.indexOf('The winner') < page.indexOf('Runners-up') && page.indexOf('Runners-up') < page.indexOf('Other competitors'));
+  assert.match(page, /🏆 Winner/);
+  assert.match(page, /Winner Game/);
+  assert.equal((await go('/play/w1')).status, 200, 'placed entries stay playable');
+  assert.equal((await go('/play/w3')).status, 404, 'others close with the voting');
+  const hub = await (await go('/hackathons')).text();
+  assert.match(hub, /Past hackathons/);
+  assert.match(hub, /<b>Winner Game<\/b> by dev/);
+  assert.match(hub, /2nd place: Silver Game/);
+});

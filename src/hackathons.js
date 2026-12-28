@@ -27,7 +27,7 @@ export function phase(h, t = now()) {
 }
 
 export async function entries(DB, slug) {
-  return (await DB.prepare("SELECT g.*, e.added_at FROM hackathon_entries e JOIN games g ON g.slug = e.game WHERE e.hackathon = ? AND e.status = 'approved' ORDER BY e.added_at, g.title").bind(slug).all()).results;
+  return (await DB.prepare("SELECT g.*, e.added_at, e.place FROM hackathon_entries e JOIN games g ON g.slug = e.game WHERE e.hackathon = ? AND e.status = 'approved' ORDER BY e.added_at, g.title").bind(slug).all()).results;
 }
 
 export async function judges(DB, slug) {
@@ -204,6 +204,15 @@ async function adminRoute(DB, method, [slug, sub, id], b, url) {
     await DB.batch([DB.prepare("INSERT INTO hackathon_entries (hackathon, game, added_at, status, submitted_by) VALUES (?, ?, ?, 'approved', ?) ON CONFLICT (hackathon, game) DO UPDATE SET status = 'approved'").bind(slug, g.slug, now(), g.owner_id || null), leaveMainReview(DB, g.slug)]);
     return { ok: true };
   }
+  // Pick the winner and runners-up: { place: 1 | 2 | 3 | 4 | null }. One winner per hackathon.
+  if (sub === 'place' && id && method === 'POST') {
+    const place = b.place == null || b.place === '' ? null : Number(b.place);
+    if (place !== null && ![1, 2, 3, 4].includes(place)) return { status: 400, error: 'Pick winner, 2nd, 3rd, honorable mention or none.' };
+    const stmts = [DB.prepare("UPDATE hackathon_entries SET place = ? WHERE hackathon = ? AND game = ? AND status = 'approved'").bind(place, slug, id)];
+    if (place === 1) stmts.unshift(DB.prepare('UPDATE hackathon_entries SET place = NULL WHERE hackathon = ? AND place = 1 AND game != ?').bind(slug, id));
+    await DB.batch(stmts);
+    return { ok: true };
+  }
   if (sub === 'entries' && id && method === 'DELETE') { await removeEntry(DB, slug, id); return { ok: true }; }
   if (sub === 'judges' && method === 'POST') {
     const pid = String(b.player || '');
@@ -331,6 +340,7 @@ export async function hackathonPlayerApi(req, DB, path) {
 
 /* ---------- admin section on /admin ---------- */
 
+const PLACES = [['', 'No place'], [1, 'Winner'], [2, '2nd place'], [3, '3rd place'], [4, 'Honorable mention']];
 const hackForm = (h, games, chosen, jury, t, title) => {
   const tr = (track, label) => `<p class="small"><b>${label}:</b> ${t[track].length ? t[track].map(r => `${esc(title[r.game] || r.game)} ${r.avg.toFixed(2)}★ (${r.votes})`).join(' · ') : 'no votes yet'}</p>`;
   const isNew = !h;
@@ -352,8 +362,8 @@ ${isNew ? '' : `<fieldset class="box"><legend>Entries</legend><p class="muted">T
 ${isNew ? '' : `<div class="team gf"><h3>Judges (test players)</h3><p class="muted">Their votes go on the judges' board. Everyone else who votes is the audience. Changes here save right away.</p>
 ${jury.length ? jury.map(j => `<div class="mem"><img src="${esc(j.avatar)}" alt=""><a href="/u/${esc(j.id)}" target="_blank">${esc(j.name)}</a><button class="btn ghost small" type="button" data-out="${esc(j.id)}">Remove</button></div>`).join('') : '<p class="muted">No judges yet.</p>'}
 <div class="acts"><input data-q placeholder="Find a player by name, or paste their profile link" aria-label="Find a player"></div><div class="found acts"></div><span class="tmsg"></span>
-<h3>Entries: publish or take down</h3><p class="muted">Publish puts a game on RookieGamers for good (like the winners). Take down makes it unpublished again.${h.keep_open ? '' : ' Unpublished entries stop being playable when voting closes.'}</p>
-${t.entries.length ? t.entries.map(g => `<div class="mem" data-entry="${esc(g.slug)}"><a href="/play/${esc(g.slug)}" target="_blank">${esc(g.title)}</a><span class="st ${g.live ? 'st-live' : ''}">${g.live ? 'Published' : 'Not published'}</span><span class="muted small">${score(g.slug)}</span>${g.live ? '<button class="btn ghost small" type="button" data-entry-act="unpublish">Take down</button>' : '<button class="btn small" type="button" data-entry-act="publish">Publish</button>'}<button class="btn ghost small" type="button" data-entry-act="remove" title="Take it out of this hackathon (its votes go too)">Remove from hackathon</button><span class="emsg small"></span></div>`).join('') : '<p class="muted">No entries yet.</p>'}
+<h3>Entries: winners, publish or take down</h3><p class="muted">Once voting closes, pick the Winner, 2nd and 3rd place (and honorable mentions): the hackathon page shows the winner biggest, then the runners-up, then everyone else. Publish puts a game on RookieGamers for good (like the winners). Take down makes it unpublished again.${h.keep_open ? '' : ' Unpublished entries stop being playable when voting closes.'}</p>
+${t.entries.length ? t.entries.map(g => `<div class="mem" data-entry="${esc(g.slug)}"><a href="/play/${esc(g.slug)}" target="_blank">${esc(g.title)}</a><span class="st ${g.live ? 'st-live' : ''}">${g.live ? 'Published' : 'Not published'}</span><span class="muted small">${score(g.slug)}</span><select data-place aria-label="Place for ${esc(g.title)}">${PLACES.map(([v, l]) => `<option value="${v}"${(g.place || '') == v ? ' selected' : ''}>${l}</option>`).join('')}</select>${g.live ? '<button class="btn ghost small" type="button" data-entry-act="unpublish">Take down</button>' : '<button class="btn small" type="button" data-entry-act="publish">Publish</button>'}<button class="btn ghost small" type="button" data-entry-act="remove" title="Take it out of this hackathon (its votes go too)">Remove from hackathon</button><span class="emsg small"></span></div>`).join('') : '<p class="muted">No entries yet.</p>'}
 <h3>Votes so far</h3>${tr('judge', 'Judges')}${tr('audience', 'Audience')}
 ${t.notes.length ? `<h3>Comments</h3>${t.notes.map(n => `<p class="small"><b>${esc(n.name)}</b> on ${esc(title[n.game] || n.game)} (${n.stars}★): ${esc(n.note)}</p>`).join('')}` : ''}</div>`}
 </details>`;
@@ -403,6 +413,7 @@ document.querySelectorAll('.hk-form').forEach(d=>{const slug=d.dataset.hk,f=d.qu
   location.reload()}catch(err){say(msg,err.message,1)}};
  if(!slug)return;
  f.querySelector('[data-del]').onclick=async()=>{if(!confirm('Delete this hackathon and all its votes?'))return;try{await api('DELETE','/hackathons/'+slug);location.reload()}catch(err){say(msg,err.message,1)}};
+ d.querySelectorAll('[data-place]').forEach(sel=>sel.onchange=async()=>{const row=sel.closest('[data-entry]'),m=row.querySelector('.emsg');say(m,'Saving...');try{await api('POST','/hackathons/'+slug+'/place/'+row.dataset.entry,{place:sel.value||null});location.reload()}catch(err){say(m,err.message,1)}});
  d.querySelectorAll('[data-entry-act]').forEach(b=>b.onclick=async()=>{const row=b.closest('[data-entry]'),m=row.querySelector('.emsg'),act=b.dataset.entryAct;
   if(act==='unpublish'&&!confirm('Take this game down? It goes back to unpublished.'))return;if(act==='remove'&&!confirm('Remove this game from the hackathon? Its votes are deleted too.'))return;say(m,'Working...');
   try{if(act==='remove'){await api('DELETE','/hackathons/'+slug+'/entries/'+row.dataset.entry);location.reload();return}const r=await api('POST','/games/'+row.dataset.entry+'/'+act,{});if(r.live===false&&r.problems&&r.problems.length)say(m,r.problems.join(' '),1);else location.reload()}catch(err){say(m,err.message,1)}});

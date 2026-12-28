@@ -219,3 +219,36 @@
   .rg-hk .bar .b.ai span { display: inline; }
 }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } .ch, .collage .ph { transition: none; } }
+
+/* Results: the winner big, then runners-up, then past hackathons on the hub */
+.win { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 18px; background: var(--panel); border: 2px solid var(--gold); border-radius: var(--r); padding: 14px; }
+.wart { position: relative; display: block; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; background: var(--c); }
+.wart img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wart .poster { display: grid; place-items: center; height: 100%; font: 34px/1 var(--display); color: #fff; text-align: center; padding: 10px; }
+.trophy { position: absolute; left: 10px; top: 10px; background: var(--gold); color: #111; font-weight: 800; border-radius: 999px; padding: 5px 12px; font-size: 14px; }
+.wb { display: flex; flex-direction: column; gap: 8px; justify-content: center; }
+.wb .kick { color: var(--gold); font-weight: 800; text-transform: uppercase; font-size: 12px; letter-spacing: .08em; }
+.wb { min-width: 0; }
+.wb h3 { margin: 0; font: clamp(26px, 2.6vw, 40px)/1.05 var(--display); letter-spacing: .02em; overflow-wrap: break-word; }
+.wb .by, .rup .by { margin: 0; color: var(--muted); }
+.wb p { margin: 0; }
+.wst { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; color: var(--muted); font-size: 14px; }
+.wst span { display: inline-flex; align-items: center; gap: 5px; }
+.wb .b.big { align-self: flex-start; }
+.rups { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.rup { background: var(--panel); border: 1.5px solid var(--line2); border-radius: var(--r); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.rup.p2, .rup.p3 { border-color: var(--lilac); }
+.rup > a { position: relative; display: block; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; }
+.rup > a .cv, .pa .cv { display: block; width: 100%; height: 100%; background: var(--c); }
+.rup > a img, .pa img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.medal { position: absolute; left: 8px; top: 8px; background: var(--panel2); border: 1px solid var(--lilac); color: #fff; font-weight: 700; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; z-index: 1; }
+.rup .poster, .pa .poster { position: static; display: grid; place-items: center; height: 100%; font: 28px/1 var(--display); color: #fff; text-align: center; padding: 10px; transform: none; }
+.rup h3 { margin: 0; font-size: 17px; }
+.rup small { color: var(--muted); }
+.pasts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.past { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 12px; background: var(--panel); border: 1.5px solid var(--line2); border-radius: var(--r); padding: 10px; }
+.pa { position: relative; display: block; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; }
+.pa .trophy { font-size: 11.5px; padding: 3px 8px; left: 6px; top: 6px; }
+.past h3 { margin: 0 0 4px; font-size: 17px; } .past h3 a { color: inherit; text-decoration: none; }
+.past p { margin: 0 0 6px; } .pw b { color: var(--gold); }
+@media (max-width: 760px) { .win { grid-template-columns: 1fr; } .wb h3 { font-size: 36px; } .past { grid-template-columns: 1fr; } }

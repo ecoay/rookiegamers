@@ -103,6 +103,8 @@ const COLUMNS = [
   'ALTER TABLE ad_views ADD COLUMN min_ms INTEGER',
   'ALTER TABLE developers ADD COLUMN stripe_account TEXT',
   'ALTER TABLE developers ADD COLUMN payouts_ready INTEGER NOT NULL DEFAULT 0',
+  // A monthly pass the player cancelled: it stops renewing and ends at this time (null = renews).
+  'ALTER TABLE orders ADD COLUMN cancel_at INTEGER',
 ];
 
 export async function migrateMoney(DB) {
@@ -370,10 +372,12 @@ export async function storeFor(DB, g, pid) {
   const mine = pid ? await owned(DB, pid, g.slug) : [];
   const progress = pid ? Object.fromEntries((await DB.prepare('SELECT sku, views FROM ad_progress WHERE player_id = ? AND game = ?').bind(pid, g.slug).all()).results.map(r => [r.sku, r.views])) : {};
   const adsReady = adsOn(g, 'rewarded');
+  const subs = pid && mine.some(m => m.source === 'cash') ? await activeSubs(DB, pid, g.slug) : [];
   return {
     items: items.map(i => {
       const own = mine.find(m => m.sku === i.sku);
-      return { ...i, owned: !!own, expiresAt: own ? own.expiresAt : null, adProgress: i.adUnlock && adsReady ? progress[i.sku] || 0 : null, adUnlock: adsReady ? i.adUnlock : 0 };
+      const sub = i.kind === 'pass' && own && own.source === 'cash' ? subs.find(o => o.sku === i.sku) : null;
+      return { ...i, owned: !!own, expiresAt: own ? own.expiresAt : null, renews: sub ? !sub.cancel_at : null, adProgress: i.adUnlock && adsReady ? progress[i.sku] || 0 : null, adUnlock: adsReady ? i.adUnlock : 0 };
     }),
     owned: mine,
   };
@@ -394,6 +398,39 @@ export async function consumePurchase(DB, game, id) {
   if (o.status === 'refunded') fail(409, 'That purchase was refunded.');
   const r = await DB.prepare("UPDATE orders SET consumed_at = ? WHERE id = ? AND status = 'paid' AND consumed_at IS NULL").bind(now(), o.id).run();
   return { id: o.id, sku: o.sku, consumed: true, first: !!(r.meta && r.meta.changes) };
+}
+
+/* ---------- monthly passes: the player can always cancel ---------- */
+
+// Paid monthly passes with a live Stripe subscription, newest first.
+const activeSubs = async (DB, pid, game) => (await DB.prepare(`SELECT * FROM orders WHERE player_id = ? AND kind = 'pass' AND status = 'paid' AND stripe_sub IS NOT NULL
+  ${game ? 'AND game = ?' : ''} ORDER BY paid_at DESC`).bind(...(game ? [pid, game] : [pid])).all()).results;
+
+// Every pass a player pays for, across games, for their profile: what it is, when it renews or ends.
+export async function myPasses(DB, pid) {
+  const out = [];
+  for (const o of await activeSubs(DB, pid)) {
+    const e = await DB.prepare("SELECT expires_at FROM entitlements WHERE player_id = ? AND game = ? AND sku = ? AND source = 'cash' AND order_id = ?").bind(pid, o.game, o.sku, o.id).first();
+    if (!e || (e.expires_at && e.expires_at <= now())) continue;
+    const [p, g] = await Promise.all([DB.prepare('SELECT title FROM products WHERE game = ? AND sku = ?').bind(o.game, o.sku).first(), getGame(DB, o.game)]);
+    out.push({ order: o.id, game: o.game, gameTitle: g ? g.title : o.game, sku: o.sku, title: p ? p.title : o.sku, priceCents: o.amount_cents,
+      renews: !o.cancel_at, endsAt: o.cancel_at || e.expires_at });
+  }
+  return out;
+}
+
+// Cancel (or undo the cancel of) a pass. It keeps working to the end of the month already paid for;
+// Stripe ends the subscription then and customer.subscription.deleted takes the pass away.
+export async function cancelPass(DB, env, pid, { order, game, sku } = {}, { resume = false } = {}) {
+  const o = order ? await getOrder(DB, order)
+    : (await activeSubs(DB, pid, String(game || ''))).find(x => x.sku === String(sku || ''));
+  if (!o || o.player_id !== pid || o.kind !== 'pass' || o.status !== 'paid' || !o.stripe_sub) fail(404, 'You don\'t have that pass.');
+  if (!stripeReady(env)) fail(503, 'The store isn\'t open yet.');
+  const s = await stripe(env, 'POST', `/v1/subscriptions/${o.stripe_sub}`, { cancel_at_period_end: resume ? 'false' : 'true' });
+  const end = ((s.cancel_at || s.current_period_end || s.items?.data?.[0]?.current_period_end || 0) * 1000) || null;
+  const cancelAt = resume ? null : end || now();
+  await DB.prepare('UPDATE orders SET cancel_at = ? WHERE id = ?').bind(cancelAt, o.id).run();
+  return { order: o.id, game: o.game, sku: o.sku, renews: !cancelAt, endsAt: cancelAt };
 }
 
 /* ---------- checkout (the portal's Stripe account is the seller) ---------- */
@@ -507,6 +544,15 @@ export async function handleStripeEvent(DB, env, ev) {
       const tax = obj.tax ?? (obj.total_taxes || []).reduce((a, t) => a + (t.amount || 0), 0);
       await recordSale(DB, env, o, { ref: 'in:' + obj.id, gross: obj.amount_paid || 0, tax: tax || 0, charge: typeof obj.charge === 'string' ? obj.charge : null });
       return { ok: true, renewed: o.id };
+    }
+    // Cancelled or resumed outside the portal (Stripe's dashboard, a support request): keep in step.
+    case 'customer.subscription.updated': {
+      const o = await getOrder(DB, metaOrder(obj)) || await DB.prepare('SELECT * FROM orders WHERE stripe_sub = ?').bind(String(obj.id)).first();
+      if (o) {
+        const end = obj.cancel_at || (obj.cancel_at_period_end ? obj.current_period_end || obj.items?.data?.[0]?.current_period_end : null);
+        await DB.prepare('UPDATE orders SET cancel_at = ? WHERE id = ?').bind(end ? end * 1000 : null, o.id).run();
+      }
+      return { ok: true };
     }
     case 'customer.subscription.deleted': {
       const o = await getOrder(DB, metaOrder(obj)) || await DB.prepare('SELECT * FROM orders WHERE stripe_sub = ?').bind(String(obj.id)).first();

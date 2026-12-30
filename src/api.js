@@ -11,6 +11,7 @@ import { listFriends, friendAction, incomingRequests, getGameXp, addGameXp } fro
 import * as social from './social.js';
 import { FRAMES, FRAME_EARN, ownedFrames, claimFrames, buyFrame, equipFrame } from './frames.js';
 import { moneyV1, moneyDev } from './money-api.js';
+import * as money from './money.js';
 import * as cm from './community.js';
 
 // Admins (ADMIN_PLAYERS) can hide any comment or review. Same check as src/admin.js.
@@ -386,6 +387,12 @@ export async function apiPortal(req, env, DB, url, ctx = null) {
     const b = await readJSON(req);
     const r = await friendAction(DB, pid, String(b.player || ''), String(b.action || 'add'));
     return json(r, r.status);
+  }
+  // Monthly passes on the player's own profile: cancel or undo the cancel.
+  const pm = method === 'POST' && path.match(/^\/api\/me\/passes\/(or[a-f0-9]{20})\/(cancel|resume)$/);
+  if (pm) {
+    try { return json(await money.cancelPass(DB, env, pid, { order: pm[1] }, { resume: pm[2] === 'resume' })); }
+    catch (e) { if (e instanceof money.MoneyError) return json({ error: e.message }, e.status); throw e; }
   }
   // Deleting the account is final. The body must say {"confirm":"DELETE"} so it can't happen by accident.
   if (path === '/api/me/delete' && method === 'POST') {

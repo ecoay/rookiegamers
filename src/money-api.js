@@ -90,6 +90,15 @@ export async function moneyV1(req, env, DB, url, path) {
     if (!pid) return cjson({ error: 'Sign in to buy.', signin: true }, 401);
     return send(await errors(() => money.createCheckout(DB, env, site, g, pid, b.sku, { method: b.method })), 200, true);
   }
+  // A player cancels a monthly pass from inside the game ({ sku }), or undoes that ({ sku, resume: true }).
+  if ((m = path.match(new RegExp(`^/store/${SLUG}/pass/(cancel|resume)$`))) && method === 'POST') {
+    const g = await getGame(DB, m[1]);
+    if (!g) return cjson({ error: 'Unknown game.' }, 404);
+    const pid = await bearerPlayer(DB, env, req, g.slug);
+    if (!pid) return cjson({ error: 'Sign in first.', signin: true }, 401);
+    const b = await readJSON(req);
+    return send(await errors(() => money.cancelPass(DB, env, pid, { game: g.slug, sku: String(b.sku || '') }, { resume: m[2] === 'resume' })), 200, true);
+  }
   if ((m = path.match(/^\/store\/orders\/(or[a-f0-9]{20})$/)) && method === 'GET') {
     const pid = await bearerPlayer(DB, env, req, String(url.searchParams.get('game') || ''));
     const o = pid && await money.orderStatus(DB, m[1], pid);

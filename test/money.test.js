@@ -307,3 +307,38 @@ test('only the game\'s own server key can read purchases or use them up', async 
   assert.deepEqual((await go('GET', list, 'rgs_dodge')).purchases, []);
   assert.deepEqual((await go('GET', `/store/dodge/entitlements?player=${player}`, 'rgs_dodge')).owned, []);
 });
+
+test('a player can cancel a monthly pass, keep it to the end of the month, and undo the cancel', async () => {
+  const { DB, game, player } = await setup();
+  await money.putProduct(DB, await game(), 'vip', { title: 'VIP', kind: 'pass', priceCents: 499 });
+  answers['POST /v1/checkout/sessions'] = { id: 'cs_3', url: 'https://checkout.stripe.test/cs_3' };
+  const co = await money.createCheckout(DB, env, SITE, await game(), player, 'vip');
+  await money.handleStripeEvent(DB, env, { id: 'c1', type: 'checkout.session.completed', data: { object: { client_reference_id: co.order, payment_status: 'paid', subscription: 'sub_9', amount_total: 499 } } });
+  let mine = await money.myPasses(DB, player);
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].renews, true);
+  assert.equal((await money.storeFor(DB, await game(), player)).items[0].renews, true);
+
+  // Someone else can't cancel it.
+  const other = await createPlayer(DB, { name: 'eve', email: 'eve@example.com' });
+  await assert.rejects(money.cancelPass(DB, env, other, { order: co.order }), e => e.status === 404);
+
+  const periodEnd = Math.floor((Date.now() + 20 * DAY) / 1000);
+  answers['POST /v1/subscriptions/sub_9'] = () => ({ id: 'sub_9', cancel_at_period_end: true, cancel_at: periodEnd });
+  const r = await money.cancelPass(DB, env, player, { game: 'dodge', sku: 'vip' });
+  assert.equal(calls.at(-1).body.get('cancel_at_period_end'), 'true');
+  assert.equal(r.renews, false);
+  assert.equal(r.endsAt, periodEnd * 1000);
+  mine = await money.myPasses(DB, player);
+  assert.equal(mine[0].renews, false);
+  assert.equal((await money.owned(DB, player, 'dodge')).length, 1, 'still works until the month ends');
+
+  answers['POST /v1/subscriptions/sub_9'] = () => ({ id: 'sub_9', cancel_at_period_end: false, cancel_at: null });
+  const back = await money.cancelPass(DB, env, player, { order: co.order }, { resume: true });
+  assert.equal(calls.at(-1).body.get('cancel_at_period_end'), 'false');
+  assert.equal(back.renews, true);
+
+  // Cancelled in Stripe's dashboard: the webhook keeps the portal in step.
+  await money.handleStripeEvent(DB, env, { id: 'c2', type: 'customer.subscription.updated', data: { object: { id: 'sub_9', cancel_at_period_end: true, current_period_end: periodEnd } } });
+  assert.equal((await money.myPasses(DB, player))[0].renews, false);
+});

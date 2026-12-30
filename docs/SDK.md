@@ -363,10 +363,12 @@ Each game has its own store: items players keep, consumables they can buy again 
 
 | Call | Does |
 | --- | --- |
-| `rg.store.items()` | `{ items, owned }`. Each item has `sku`, `title`, `kind` (`"item"`, `"consumable"` or `"pass"`), `priceCents`, `adUnlock`, `adProgress`, `coinPriceCents` and `owned` |
+| `rg.store.items()` | `{ items, owned }`. Each item has `sku`, `title`, `kind` (`"item"`, `"consumable"` or `"pass"`), `priceCents`, `adUnlock`, `adProgress`, `coinPriceCents`, `owned` and, for a pass the player pays for, `renews` |
 | `rg.store.owned()` | `[{ sku, source, expiresAt }]` for the signed-in player, `[]` for guests |
 | `rg.store.has(sku)` | `true` if the player owns it now |
 | `rg.store.buy(sku)` | Signs the player in if needed and opens checkout in a new window. Resolves to `{ bought, sku, order }` once paid, or `bought: false` if they closed it |
+| `rg.store.cancelPass(sku)` | Cancels a monthly pass. It keeps working until the paid month ends, then stops and isn't charged again. `{ ok, renews: false, endsAt }` |
+| `rg.store.resumePass(sku)` | Undoes a cancel before the month ends. `{ ok, renews: true }` |
 | `rg.store.unlock(sku)` | Plays one rewarded ad toward the item. Resolves to `{ rewarded, progress, needed, unlocked }` |
 
 The portal keeps track of what each player owns, on every device. A game's server can ask too:
@@ -377,6 +379,8 @@ Authorization: Bearer rgs_...your server key...
 ```
 
 #### Consumables
+
+Players can always cancel a monthly pass from **Your passes** on their RookieGamers profile, even if your game has no cancel button. Showing one in your store with `rg.store.cancelPass` is still a good idea.
 
 A consumable (coins, a refill, an extra crew member) can be bought as many times as the player likes. It's never "owned", so `rg.store.has(sku)` stays `false`; your game's server hands it out. Consumables are sold for cash only and need a game with a server.
 

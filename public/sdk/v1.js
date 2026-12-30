@@ -573,7 +573,7 @@
     });
   }
   const storeApi = {
-    // { items: [{ sku, title, kind, priceCents, adUnlock, adProgress, coinPriceCents, owned }], owned }
+    // { items: [{ sku, title, kind, priceCents, adUnlock, adProgress, coinPriceCents, owned, renews }], owned }
     async items() {
       await ready();
       if (S.mode === 'test') return ok({ items: [{ sku: 'sample.skin', title: 'Sample skin', blurb: '', kind: 'item', priceCents: 199, currency: 'usd', adUnlock: 3, adProgress: 0, owned: (S.test.owned || []).includes('sample.skin') }, { sku: 'sample.consumable', title: 'Sample consumable', blurb: '', kind: 'consumable', priceCents: 199, currency: 'usd', adUnlock: 0, adProgress: null, owned: false }], owned: (S.test.owned || []).map(sku => ({ sku, source: 'test', expiresAt: null })) });
@@ -593,6 +593,18 @@
       w.location.href = r.url;
       const paid = await waitForOrder(r.order, w);
       return ok({ bought: paid, sku, order: r.order });
+    },
+    // Cancel a monthly pass the player bought: it keeps working to the end of the paid month,
+    // then stops and isn't charged again. resumePass undoes that before the month ends.
+    async cancelPass(sku) {
+      await ready();
+      if (S.mode === 'test') return ok({ sku, renews: false, endsAt: null });
+      return call('POST', '/store/' + S.game + '/pass/cancel', { sku }, true);
+    },
+    async resumePass(sku) {
+      await ready();
+      if (S.mode === 'test') return ok({ sku, renews: true, endsAt: null });
+      return call('POST', '/store/' + S.game + '/pass/resume', { sku }, true);
     },
     // Unlock an item by watching rewarded ads (the developer sets how many).
     unlock(sku, o) { return showAd('rewarded', Object.assign({}, o, { sku })); },

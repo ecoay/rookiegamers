@@ -576,7 +576,7 @@
     // { items: [{ sku, title, kind, priceCents, adUnlock, adProgress, coinPriceCents, owned }], owned }
     async items() {
       await ready();
-      if (S.mode === 'test') return ok({ items: [{ sku: 'sample.skin', title: 'Sample skin', blurb: '', kind: 'item', priceCents: 199, currency: 'usd', adUnlock: 3, adProgress: 0, owned: (S.test.owned || []).includes('sample.skin') }], owned: (S.test.owned || []).map(sku => ({ sku, source: 'test', expiresAt: null })) });
+      if (S.mode === 'test') return ok({ items: [{ sku: 'sample.skin', title: 'Sample skin', blurb: '', kind: 'item', priceCents: 199, currency: 'usd', adUnlock: 3, adProgress: 0, owned: (S.test.owned || []).includes('sample.skin') }, { sku: 'sample.consumable', title: 'Sample consumable', blurb: '', kind: 'consumable', priceCents: 199, currency: 'usd', adUnlock: 0, adProgress: null, owned: false }], owned: (S.test.owned || []).map(sku => ({ sku, source: 'test', expiresAt: null })) });
       return call('GET', '/store/' + S.game, null, true);
     },
     // What the player owns: [{ sku, source, expiresAt }]. Empty for guests.
@@ -584,7 +584,7 @@
     async has(sku) { return (await storeApi.owned()).some(o => o.sku === sku); },
     async buy(sku, o) {
       await ready(); o = o || {};
-      if (S.mode === 'test') { S.test.owned = S.test.owned || []; if (!S.test.owned.includes(sku)) S.test.owned.push(sku); return ok({ bought: true, sku }); }
+      if (S.mode === 'test') { S.test.owned = S.test.owned || []; if (sku !== 'sample.consumable' && !S.test.owned.includes(sku)) S.test.owned.push(sku); return ok({ bought: true, sku, order: 'or_test' }); }
       if (!await freshToken()) { await user.login(); if (!await freshToken()) return bad('Sign in to buy.', { signin: true }); }
       const w = window.open('about:blank', 'rg_checkout', 'width=520,height=760');
       const r = await call('POST', '/store/checkout', { game: S.game, sku, method: o.method }, true);

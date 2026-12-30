@@ -1,10 +1,11 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './d1.js';
-import { migrate, createPlayer, getGame, DAY } from '../src/db.js';
+import { migrate, createPlayer, getGame, sha256, DAY } from '../src/db.js';
 import { verifyToken } from '../src/tokens.js';
 import { bearerPlayer } from '../src/api.js';
 import * as money from '../src/money.js';
+import { moneyV1 } from '../src/money-api.js';
 import { verifyWebhook, hmacHex } from '../src/stripe.js';
 
 const env = { SITE_URL: 'https://rg.test', STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_x' };
@@ -256,4 +257,53 @@ test('a Stripe account update turns payouts on', async () => {
   assert.equal(acct.get('tos_acceptance[service_agreement]'), 'recipient');
   await money.handleStripeEvent(DB, env, { id: 'e', type: 'account.updated', data: { object: { id: 'acct_9', payouts_enabled: true, capabilities: { transfers: 'active' } } } });
   assert.equal((await money.payoutStatus(DB, devId)).ready, true);
+});
+
+test('a consumable can be bought again and again, is used up once, and shows its refund', async () => {
+  const { DB, player, game } = await setup();
+  await assert.rejects(money.putProduct(DB, await game(), 'cups', { title: 'Cups', kind: 'consumable', priceCents: 199, adUnlock: 3 }), /cash only/);
+  assert.equal((await money.putProduct(DB, await game(), 'cups', { title: 'Cups', kind: 'consumable', priceCents: 199 })).kind, 'consumable');
+  const buy = async n => {
+    answers['POST /v1/checkout/sessions'] = { id: 'cs_' + n, url: 'https://checkout.stripe.com/' + n };
+    const co = await money.createCheckout(DB, env, SITE, await game(), player, 'cups');
+    assert.equal(calls.findLast(c => c.path === '/v1/checkout/sessions').body.get('mode'), 'payment');
+    assert.deepEqual((await money.purchases(DB, player, 'dodge')).filter(p => p.id === co.order), [], 'unpaid orders never show');
+    const ev = { id: 'evt_c' + n, type: 'checkout.session.completed', data: { object: { client_reference_id: co.order, payment_status: 'paid', payment_intent: 'pi_c' + n, amount_total: 199 } } };
+    await money.handleStripeEvent(DB, env, ev);
+    assert.equal((await money.handleStripeEvent(DB, env, ev)).duplicate, true);
+    return co.order;
+  };
+  const a = await buy(1), b = await buy(2);
+  assert.deepEqual(await money.owned(DB, player, 'dodge'), []);
+  assert.deepEqual((await money.purchases(DB, player, 'dodge')).map(p => p.id).sort(), [a, b].sort());
+  assert.equal((await money.consumePurchase(DB, 'dodge', a)).first, true);
+  assert.equal((await money.consumePurchase(DB, 'dodge', a)).first, false);
+  await assert.rejects(money.consumePurchase(DB, 'other', b), /No such purchase/);
+  assert.deepEqual((await money.purchases(DB, player, 'dodge')).map(p => p.id), [b]);
+  assert.equal((await money.purchases(DB, player, 'dodge', { all: true })).length, 2);
+  await money.handleStripeEvent(DB, env, { id: 'evt_r', type: 'charge.refunded', data: { object: { id: 'ch_c', payment_intent: 'pi_c1', amount: 199, amount_refunded: 199, refunded: true } } });
+  assert.deepEqual((await money.purchases(DB, player, 'dodge')).find(p => p.id === a), { id: a, sku: 'cups', paidAt: (await money.purchases(DB, player, 'dodge')).find(p => p.id === a).paidAt, consumed: true, refunded: true });
+  await assert.rejects(money.consumePurchase(DB, 'dodge', a), /refunded/);
+  assert.deepEqual(await money.deleteProduct(DB, await game(), 'cups'), { deleted: false, active: false });
+});
+
+test('only the game\'s own server key can read purchases or use them up', async () => {
+  const { DB, player } = await setup();
+  await DB.prepare('UPDATE games SET key_hash = ? WHERE slug = ?').bind(await sha256('rgs_dodge'), 'dodge').run();
+  await DB.prepare('UPDATE games SET key_hash = ? WHERE slug = ?').bind(await sha256('rgs_other'), 'other').run();
+  const id = 'or' + 'a'.repeat(20);
+  await DB.prepare("INSERT INTO orders (id, game, sku, player_id, kind, amount_cents, status, created_at, paid_at) VALUES (?, 'dodge', 'cups', ?, 'consumable', 199, 'paid', 1, 1)").bind(id, player).run();
+  const go = async (method, path, key) => {
+    const url = new URL(SITE + '/api/v1' + path);
+    const r = await moneyV1(new Request(url, { method, headers: key ? { authorization: 'Bearer ' + key } : {} }), env, DB, url, url.pathname.slice(7));
+    return { status: r.status, ...(await r.json()) };
+  };
+  const list = `/store/dodge/purchases?player=${player}`, use = `/store/dodge/purchases/${id}/consume`;
+  for (const key of [null, 'rgs_other', 'nope']) { assert.equal((await go('GET', list, key)).status, 401); assert.equal((await go('POST', use, key)).status, 401); }
+  assert.deepEqual((await go('GET', list, 'rgs_dodge')).purchases.map(p => p.id), [id]);
+  assert.equal((await go('GET', '/store/dodge/purchases?player=p_nobody', 'rgs_dodge')).status, 404);
+  assert.equal((await go('POST', `/store/other/purchases/${id}/consume`, 'rgs_other')).status, 404);
+  assert.equal((await go('POST', use, 'rgs_dodge')).first, true);
+  assert.deepEqual((await go('GET', list, 'rgs_dodge')).purchases, []);
+  assert.deepEqual((await go('GET', `/store/dodge/entitlements?player=${player}`, 'rgs_dodge')).owned, []);
 });

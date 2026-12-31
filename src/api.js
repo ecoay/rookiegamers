@@ -506,6 +506,7 @@ export async function apiDev(req, env, DB, url, { admin = false } = {}) {
       // The first-game review queue: GET lists what's waiting, POST approves or rejects one.
       if (path === '/review' && method === 'GET') return json({ queue: await dev.reviewQueue(DB, env) });
       if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})\/review$/)) && method === 'POST') return json(await dev.reviewGame(DB, env, m[1], await readJSON(req)));
+      if (path === '/developers/welcome') return json(await dev.welcomeExisting(DB, env, { send: method === 'POST' }));
       if (path === '/invites' && method === 'POST') return json({ invite: await dev.createInvite(DB, (await readJSON(req)).note), url: `${dev.siteURL(env)}/dev?invite=` });
       if ((m = path.match(/^\/games\/([a-z0-9-]{1,32})\/owner$/)) && method === 'POST') {
         const b = await readJSON(req);

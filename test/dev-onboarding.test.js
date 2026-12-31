@@ -111,3 +111,28 @@ test('games need at least one tag to be added, kept or published', async () => {
   // Admins can still leave seeded games untagged.
   await dev.updateGame(DB, null, 'tagged', { tags: [] }, true);
 });
+
+test('existing developers get the payouts email only when the admin sends it, once each', async () => {
+  const mail = mockResend();
+  try {
+    const { DB, env } = await setup();
+    const a = await createPlayer(DB, { name: 'old1', email: 'old1@example.com' });
+    const b = await createPlayer(DB, { name: 'old2' });
+    await dev.becomeDeveloper(DB, env, a); // no key yet: nothing sent, welcomed_at stays null
+    await dev.becomeDeveloper(DB, env, b);
+    const on = { ...env, RESEND_API_KEY: 're_test' };
+    const pv = await dev.welcomeExisting(DB, on);
+    assert.equal(mail.sent.length, 0);
+    assert.deepEqual(pv.recipients.map(r => r.to), ['old1@example.com']);
+    assert.deepEqual(pv.noEmail.map(r => r.name), ['old2']);
+    assert.match(pv.preview.subject, /payouts with Stripe/);
+    assert.doesNotMatch(pv.preview.text, /You're a developer now/);
+    assert.match(pv.preview.text, /https:\/\/rg\.test\/dev\/welcome#payouts/);
+    const r = await dev.welcomeExisting(DB, on, { send: true });
+    assert.equal(r.sent.length, 1);
+    assert.equal(mail.sent.length, 1);
+    assert.match(mail.sent[0].text, /Hi old1/);
+    await dev.welcomeExisting(DB, on, { send: true });
+    assert.equal(mail.sent.length, 1);
+  } finally { mail.restore(); }
+});

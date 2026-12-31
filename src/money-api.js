@@ -164,11 +164,14 @@ export async function moneyDev(req, env, DB, url, path, pid, admin) {
 
 /* ---------- Stripe ---------- */
 
-export async function stripeWebhook(req, env, DB) {
+export async function stripeWebhook(req, env, DB, { connect = false } = {}) {
   if (req.method !== 'POST') return new Response('POST only', { status: 405 });
   const payload = await req.text();
-  const ev = await verifyWebhook(env, payload, req.headers.get('stripe-signature'));
+  const signingEnv = connect ? { ...env, STRIPE_WEBHOOK_SECRET: env.STRIPE_CONNECT_WEBHOOK_SECRET } : env;
+  const ev = await verifyWebhook(signingEnv, payload, req.headers.get('stripe-signature'));
   if (!ev) return json({ error: 'Bad signature.' }, 400);
+  // Connected-account credentials cannot authenticate checkout or fulfillment events.
+  if (connect && ev.type !== 'account.updated') return json({ ok: true, ignored: ev.type });
   try { return json(await money.handleStripeEvent(DB, env, ev)); } catch (e) {
     console.error('stripe webhook', ev.type, e);
     // Let Stripe retry: forget we saw it.

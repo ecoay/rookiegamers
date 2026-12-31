@@ -56,7 +56,8 @@ Secrets (Workers & Pages, rookiegamers, Settings, Variables and Secrets):
 | `STEAM_API_KEY` (optional) | Steam sign-in works with no keys; the key adds the Steam name and avatar. Set `STEAM_LOGIN=0` to hide it |
 | (none) | Bluesky sign-in needs no keys: the portal publishes its client metadata at `/auth/bluesky/client-metadata.json`. Set `BLUESKY_LOGIN=0` to hide it |
 | `STRIPE_SECRET_KEY` | The store and payouts. The portal's Stripe account is the seller; turn on Connect (Express) for developer payouts |
-| `STRIPE_WEBHOOK_SECRET` | Stripe webhooks at `https://rookiegamers.com/stripe/webhook`. Send `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `customer.subscription.deleted`, `charge.refunded`, and `account.updated` (from connected accounts too) |
+| `STRIPE_WEBHOOK_SECRET` | Your-account Stripe webhooks at `https://rookiegamers.com/stripe/webhook`: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `customer.subscription.updated`, `customer.subscription.deleted`, and `charge.refunded` |
+| `STRIPE_CONNECT_WEBHOOK_SECRET` | Separate connected-account destination at `https://rookiegamers.com/stripe/connect-webhook`, subscribed to `account.updated`. Keeps developer payout readiness current; accepts only account status events. |
 | `ADSENSE_CLIENT` | Optional. `ca-pub-...` once AdSense approves rookiegamers.com for H5 Games Ads. Without it, ads are sponsors and "play next" house ads. Also adds Google's line to /ads.txt |
 | `ADS_TXT` | Optional. Extra seller lines for /ads.txt, one per line, exactly as an ad network gives them (for example `example.com, 12345, DIRECT, abc`). With neither this nor `ADSENSE_CLIENT`, /ads.txt lists no sellers |
 

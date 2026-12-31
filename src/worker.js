@@ -130,6 +130,7 @@ async function handle(req, env, ctx) {
     if (path.startsWith('/api/v1/') || path === '/api/v1') return await apiV1(req, env, DB, url, ctx);
     if (path.startsWith('/api/dev/games') || path.startsWith('/api/dev/payouts') || path.startsWith('/api/dev/studios') || path.startsWith('/api/dev/inbox') || path === '/api/dev/hackathons') return await apiDev(req, env, DB, url);
     if (path === '/stripe/webhook') return await stripeWebhook(req, env, DB);
+    if (path === '/stripe/connect-webhook') return await stripeWebhook(req, env, DB, { connect: true });
     if (path.startsWith('/api/admin/')) {
       const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       // The ADMIN_TOKEN (scripts, curl) or a signed-in admin on the /admin page.

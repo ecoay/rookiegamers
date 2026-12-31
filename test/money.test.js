@@ -5,7 +5,7 @@ import { migrate, createPlayer, getGame, sha256, DAY } from '../src/db.js';
 import { verifyToken } from '../src/tokens.js';
 import { bearerPlayer } from '../src/api.js';
 import * as money from '../src/money.js';
-import { moneyV1 } from '../src/money-api.js';
+import { moneyV1, stripeWebhook } from '../src/money-api.js';
 import { verifyWebhook, hmacHex } from '../src/stripe.js';
 
 const env = { SITE_URL: 'https://rg.test', STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_x' };
@@ -179,6 +179,28 @@ test('a monthly pass renews from invoices and ends when the subscription does', 
   assert.equal((await money.balances(DB, devId)).pendingCents, Math.floor((499 - 44) * 0.9));
   await money.handleStripeEvent(DB, env, { id: 'e3', type: 'customer.subscription.deleted', data: { object: { id: 'sub_1', current_period_end: Math.floor(Date.now() / 1000) - 10 } } });
   assert.equal((await money.owned(DB, player, 'dodge')).length, 0);
+});
+
+test('Connect status webhook uses its own secret and cannot fulfill purchases', async () => {
+  const { DB, devId } = await setup();
+  await DB.prepare('UPDATE developers SET stripe_account = ? WHERE player_id = ?').bind('acct_connect', devId).run();
+  const config = { ...env, STRIPE_CONNECT_WEBHOOK_SECRET: 'whsec_connect' };
+  const event = { id: 'evt_connect_status', type: 'account.updated', data: { object: { id: 'acct_connect', payouts_enabled: true, capabilities: { transfers: 'active' } } } };
+  const signedRequest = async (ev, secret) => {
+    const payload = JSON.stringify(ev), t = Math.floor(Date.now() / 1000);
+    const sig = await hmacHex(secret, `${t}.${payload}`);
+    return new Request('https://rg.test/stripe/connect-webhook', { method: 'POST', headers: { 'stripe-signature': `t=${t},v1=${sig}` }, body: payload });
+  };
+  assert.equal((await stripeWebhook(await signedRequest(event, env.STRIPE_WEBHOOK_SECRET), config, DB, { connect: true })).status, 400);
+  assert.equal((await stripeWebhook(await signedRequest(event, 'whsec_connect'), env, DB, { connect: true })).status, 400);
+  const accepted = await stripeWebhook(await signedRequest(event, 'whsec_connect'), config, DB, { connect: true });
+  assert.equal(accepted.status, 200);
+  assert.equal((await DB.prepare('SELECT payouts_ready FROM developers WHERE player_id = ?').bind(devId).first()).payouts_ready, 1);
+  assert.equal((await stripeWebhook(await signedRequest(event, 'whsec_connect'), config, DB)).status, 400);
+  const purchase = { id: 'evt_connect_purchase', type: 'checkout.session.completed', data: { object: {} } };
+  const ignored = await stripeWebhook(await signedRequest(purchase, 'whsec_connect'), config, DB, { connect: true });
+  assert.deepEqual(await ignored.json(), { ok: true, ignored: purchase.type });
+  assert.equal(await DB.prepare('SELECT id FROM stripe_events WHERE id = ?').bind(purchase.id).first(), null);
 });
 
 test('webhook signatures are checked', async () => {

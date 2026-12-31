@@ -1,7 +1,7 @@
 import { now, newId, sha256, cleanText, safeJSON, getGame, gameView, publicPlayer, invalidateGamesCache } from './db.js';
 import { SLUG_RE, RESERVED } from './catalog.js';
 import { gameStats, topScores } from './play.js';
-import { SPLIT, PAYOUT_MIN_CENTS } from './money.js';
+import { isOwner, SPLIT, PAYOUT_MIN_CENTS } from './money.js';
 import { sendEmail, developerWelcome, EMAIL_RE } from './email.js';
 
 // The developer side: invites, API keys, games, builds and publishing. The REST API, the CLI and
@@ -67,7 +67,7 @@ export async function welcomeExisting(DB, env, { send = false } = {}) {
   const rows = (await DB.prepare('SELECT d.player_id, d.email AS contact, d.stripe_account, d.payouts_ready, p.email, p.name FROM developers d JOIN players p ON p.id = d.player_id WHERE d.welcomed_at IS NULL ORDER BY d.created_at').all()).results;
   const opts = { site: siteURL(env), storeShare: SPLIT.store * 100, adShare: SPLIT.ads * 100, minimum: `$${PAYOUT_MIN_CENTS / 100}`, existing: true };
   const list = rows.map(r => ({ id: r.player_id, name: r.name || 'developer', to: r.email || r.contact || null, connected: !!r.payouts_ready }));
-  const recipients = list.filter(r => r.to && !r.connected), noEmail = list.filter(r => !r.to);
+  const recipients = list.filter(r => r.to && !r.connected && !isOwner(env, r.id)), noEmail = list.filter(r => !r.to);
   if (!send) return { recipients, noEmail, preview: developerWelcome({ name: 'Alex', ...opts }), canSend: !!env.RESEND_API_KEY };
   if (!env.RESEND_API_KEY) fail(400, 'Email is off: RESEND_API_KEY is not set in Cloudflare.');
   const sent = [], failed = [];

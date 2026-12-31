@@ -107,6 +107,12 @@ const COLUMNS = [
   'ALTER TABLE orders ADD COLUMN cancel_at INTEGER',
 ];
 
+// The site's owner (OWNER_PLAYERS, player ids, comma separated). Checkout already lands in the
+// site's own Stripe account, so sales of the owner's games are recorded with no developer: nothing
+// is owed, nothing is held, and there's no second Stripe account to connect. Kept apart from
+// ADMIN_PLAYERS, because an admin can also be a developer who does need paying.
+export const isOwner = (env, pid) => !!pid && String(env?.OWNER_PLAYERS || '').split(',').map(s => s.trim()).filter(Boolean).includes(pid);
+
 export async function migrateMoney(DB) {
   await DB.batch(SCHEMA.map(s => DB.prepare(s)));
   for (const c of COLUMNS) { try { await DB.prepare(c).run(); } catch (e) { if (!/duplicate column/i.test(String(e && e.message))) throw e; } }
@@ -502,6 +508,7 @@ async function recordSale(DB, env, o, { ref, gross, tax = 0, pi, charge }) {
   const g = await getGame(DB, o.game);
   const fee = gross > 0 ? await feeFor(env, { pi, charge }, gross) : 0;
   const net = Math.max(0, gross - tax - fee);
+  if (isOwner(env, g?.owner_id)) return void await addLedger(DB, { developer: null, game: o.game, kind: 'store', ref, gross, dev: 0 });
   await addLedger(DB, { developer: g?.owner_id, game: o.game, kind: 'store', ref, gross, dev: Math.floor(net * SPLIT.store), available: now() + HOLD_DAYS * DAY });
 }
 
@@ -580,7 +587,12 @@ async function refund(DB, charge) {
   if (!sale) return { ok: true, unknown: true };
   const want = -Math.floor(sale.dev_cents * Math.min(1, (charge.amount_refunded || 0) / Math.max(1, charge.amount || sale.gross_cents)));
   const already = await DB.prepare(`SELECT COALESCE(SUM(dev_cents), 0) AS n FROM ledger WHERE kind = 'refund' AND ref LIKE ?`).bind(`${sale.ref}#%`).first();
-  if (want < already.n) await addLedger(DB, { developer: sale.developer, game: sale.game, kind: 'refund', ref: `${sale.ref}#${charge.amount_refunded}`, gross: -(charge.amount_refunded || 0), dev: want - already.n });
+  if (!sale.developer) {
+    // The site owner's own game: nobody owes a share back, so only the refunded money is recorded.
+    const back = await DB.prepare(`SELECT COALESCE(SUM(gross_cents), 0) AS n FROM ledger WHERE kind = 'refund' AND ref LIKE ?`).bind(`${sale.ref}#%`).first();
+    const gross = -(charge.amount_refunded || 0) - back.n;
+    if (gross < 0) await addLedger(DB, { developer: null, game: sale.game, kind: 'refund', ref: `${sale.ref}#${charge.amount_refunded}`, gross, dev: 0 });
+  } else if (want < already.n) await addLedger(DB, { developer: sale.developer, game: sale.game, kind: 'refund', ref: `${sale.ref}#${charge.amount_refunded}`, gross: -(charge.amount_refunded || 0), dev: want - already.n });
   if (charge.refunded) {
     const o = charge.payment_intent ? await DB.prepare('SELECT * FROM orders WHERE stripe_pi = ?').bind(charge.payment_intent).first() : null;
     if (o) { await DB.prepare(`UPDATE orders SET status = 'refunded' WHERE id = ?`).bind(o.id).run(); if (o.kind !== 'consumable') await revoke(DB, o.player_id, o.game, o.sku); }
@@ -591,7 +603,7 @@ async function refund(DB, charge) {
 /* ---------- ad revenue ---------- */
 
 // Sponsor views are priced by the campaign, so a month closes from our own counts.
-export async function closeSponsorMonth(DB, month) {
+export async function closeSponsorMonth(DB, month, env) {
   const [y, m] = month.split('-').map(Number);
   const from = Date.UTC(y, m - 1, 1), to = Date.UTC(y, m, 1);
   if (to > now()) fail(400, 'That month isn\'t over yet.');
@@ -602,14 +614,14 @@ export async function closeSponsorMonth(DB, month) {
     const gross = Math.floor(r.milli / 1000);
     const g = await getGame(DB, r.game);
     await DB.prepare('INSERT OR IGNORE INTO ad_reports (month, game, source, views, gross_cents, at) VALUES (?, ?, ?, ?, ?, ?)').bind(month, r.game, 'sponsor', r.views, gross, now()).run();
-    if (await addLedger(DB, { developer: g?.owner_id, game: r.game, kind: 'ads', ref: `sponsor:${month}:${r.game}`, gross, dev: Math.floor(gross * SPLIT.ads), month })) out.push({ game: r.game, views: r.views, grossCents: gross });
+    if (await addLedger(DB, { developer: isOwner(env, g?.owner_id) ? null : g?.owner_id, game: r.game, kind: 'ads', ref: `sponsor:${month}:${r.game}`, gross, dev: isOwner(env, g?.owner_id) ? 0 : Math.floor(gross * SPLIT.ads), month })) out.push({ game: r.game, views: r.views, grossCents: gross });
   }
   return { month, games: out };
 }
 
 // The ad network pays the portal monthly. Enter what it actually paid for the month, either per
 // game or as one total that's split by each game's share of completed network ads.
-export async function importNetworkReport(DB, { month, grossCents, rows }) {
+export async function importNetworkReport(DB, { month, grossCents, rows }, env) {
   if (!/^\d{4}-\d{2}$/.test(String(month))) fail(400, 'month is like "2026-11".');
   if (await DB.prepare(`SELECT 1 FROM ad_reports WHERE month = ? AND source = 'network' LIMIT 1`).bind(month).first()) fail(409, `The network report for ${month} is already in.`);
   const [y, m] = month.split('-').map(Number);
@@ -629,9 +641,10 @@ export async function importNetworkReport(DB, { month, grossCents, rows }) {
     const g = await getGame(DB, r.game);
     if (!g) fail(404, `There's no game called "${r.game}".`);
     await DB.prepare('INSERT INTO ad_reports (month, game, source, views, gross_cents, at) VALUES (?, ?, ?, ?, ?, ?)').bind(month, r.game, 'network', r.views, r.gross, now()).run();
-    await addLedger(DB, { developer: g.owner_id, game: r.game, kind: 'ads', ref: `network:${month}:${r.game}`, gross: r.gross, dev: Math.floor(r.gross * SPLIT.ads), month });
+    r.dev = isOwner(env, g.owner_id) ? 0 : Math.floor(r.gross * SPLIT.ads);
+    await addLedger(DB, { developer: isOwner(env, g.owner_id) ? null : g.owner_id, game: r.game, kind: 'ads', ref: `network:${month}:${r.game}`, gross: r.gross, dev: r.dev, month });
   }
-  return { month, games: split.map(r => ({ game: r.game, views: r.views, grossCents: r.gross, devCents: Math.floor(r.gross * SPLIT.ads) })) };
+  return { month, games: split.map(r => ({ game: r.game, views: r.views, grossCents: r.gross, devCents: r.dev })) };
 }
 
 /* ---------- developer balances and payouts ---------- */
@@ -644,14 +657,15 @@ export async function balances(DB, pid) {
   return { availableCents: r.available, pendingCents: r.pending, paidCents: paid.n, minimumCents: PAYOUT_MIN_CENTS, holdDays: HOLD_DAYS };
 }
 
-export async function payoutStatus(DB, pid) {
+export async function payoutStatus(DB, pid, env) {
   const d = await DB.prepare('SELECT stripe_account, payouts_ready FROM developers WHERE player_id = ?').bind(pid).first();
   const history = (await DB.prepare('SELECT id, amount_cents, status, error, created_at FROM payouts WHERE developer = ? ORDER BY created_at DESC LIMIT 24').bind(pid).all()).results;
-  return { connected: !!d?.stripe_account, ready: !!d?.payouts_ready, ...(await balances(DB, pid)), payouts: history.map(p => ({ id: p.id, amountCents: p.amount_cents, status: p.status, error: p.error, at: p.created_at })) };
+  return { owner: isOwner(env, pid), connected: !!d?.stripe_account, ready: !!d?.payouts_ready, ...(await balances(DB, pid)), payouts: history.map(p => ({ id: p.id, amountCents: p.amount_cents, status: p.status, error: p.error, at: p.created_at })) };
 }
 
 // A Stripe Express account for the developer, and a link to finish setting it up.
 export async function connectLink(DB, env, site, pid, { country } = {}) {
+  if (isOwner(env, pid)) fail(400, 'You own the site, so your sales already land in its Stripe account. There\'s nothing to connect.');
   const d = await DB.prepare('SELECT * FROM developers WHERE player_id = ?').bind(pid).first();
   if (!d) fail(403, 'Become a developer first.');
   let acct = d.stripe_account;
@@ -734,7 +748,7 @@ export async function portalMoney(DB) {
 
 export async function monthlyMoney(DB, env, month) {
   const out = {};
-  try { out.sponsors = await closeSponsorMonth(DB, month); } catch (e) { out.sponsors = { error: e.message }; }
+  try { out.sponsors = await closeSponsorMonth(DB, month, env); } catch (e) { out.sponsors = { error: e.message }; }
   if (stripeReady(env)) out.payouts = await runPayouts(DB, env);
   return out;
 }

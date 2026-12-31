@@ -364,3 +364,25 @@ test('a player can cancel a monthly pass, keep it to the end of the month, and u
   await money.handleStripeEvent(DB, env, { id: 'c2', type: 'customer.subscription.updated', data: { object: { id: 'sub_9', cancel_at_period_end: true, current_period_end: periodEnd } } });
   assert.equal((await money.myPasses(DB, player))[0].renews, false);
 });
+
+test('the site owner\'s own games: sales stay in the site\'s Stripe, nothing is owed or connected', async () => {
+  const { DB, devId, player, game } = await setup();
+  const own = { ...env, OWNER_PLAYERS: `pnotreal, ${devId}` };
+  await money.putProduct(DB, await game(), 'cups', { title: 'Cups', kind: 'consumable', priceCents: 199 });
+  answers['POST /v1/checkout/sessions'] = { id: 'cs_o', url: 'https://checkout.stripe.test/o' };
+  const co = await money.createCheckout(DB, own, SITE, await game(), player, 'cups');
+  assert.ok(!calls.some(c => c.headers['stripe-account'] || [...c.body.keys()].some(k => /transfer|destination|application_fee/.test(k))));
+  await money.handleStripeEvent(DB, own, { id: 'o1', type: 'checkout.session.completed', data: { object: { client_reference_id: co.order, payment_status: 'paid', payment_intent: 'pi_o', amount_total: 199 } } });
+  const rows = async () => (await DB.prepare('SELECT developer, kind, gross_cents, dev_cents FROM ledger ORDER BY created_at, kind DESC').all()).results.map(r => ({ ...r }));
+  assert.deepEqual(await rows(), [{ developer: null, kind: 'store', gross_cents: 199, dev_cents: 0 }]);
+  assert.equal((await money.purchases(DB, player, 'dodge')).length, 1);
+  assert.equal((await money.portalMoney(DB)).owedToDevelopersCents, 0);
+  const refund = n => ({ type: 'charge.refunded', id: 'r' + n, data: { object: { payment_intent: 'pi_o', amount: 199, amount_refunded: n, refunded: n === 199 } } });
+  await money.handleStripeEvent(DB, own, refund(100)); await money.handleStripeEvent(DB, own, refund(199));
+  const back = (await rows()).filter(r => r.kind === 'refund');
+  assert.equal(back.reduce((a, r) => a + r.gross_cents, 0), -199);
+  assert.ok(back.every(r => r.dev_cents === 0 && r.developer === null));
+  assert.equal((await money.payoutStatus(DB, devId, own)).owner, true);
+  await assert.rejects(money.connectLink(DB, own, SITE, devId, { country: 'US' }), /nothing to connect/);
+  assert.equal((await money.payoutStatus(DB, player, own)).owner, false);
+});

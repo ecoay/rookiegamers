@@ -143,7 +143,7 @@ export async function moneyDev(req, env, DB, url, path, pid, admin) {
   if ((m = path.match(new RegExp(`^/games/${SLUG}/clips/(cl[a-f0-9]{16})$`))) && method === 'DELETE') return run(async () => clips.removeClip(DB, await ownGame(DB, pid, m[1], admin), m[2]));
   if ((m = path.match(new RegExp(`^/games/${SLUG}/promote$`))) && method === 'POST') return run(async () => clips.promoteCheckout(DB, env, site, await ownGame(DB, pid, m[1], admin), pid, await readJSON(req)));
   if (!admin) {
-    if (path === '/payouts' && method === 'GET') return json(await money.payoutStatus(DB, pid));
+    if (path === '/payouts' && method === 'GET') return json(await money.payoutStatus(DB, pid, env));
     if (path === '/payouts/connect' && method === 'POST') return run(async () => money.connectLink(DB, env, site, pid, await readJSON(req)));
     return null;
   }
@@ -155,8 +155,8 @@ export async function moneyDev(req, env, DB, url, path, pid, admin) {
   if (path === '/campaigns' && method === 'GET') return json({ campaigns: await money.listCampaigns(DB) });
   if (path === '/campaigns' && method === 'POST') return run(async () => ({ campaign: await money.createCampaign(DB, await readJSON(req)) }));
   if ((m = path.match(/^\/campaigns\/(cmp[a-f0-9]{12})$/)) && method === 'PATCH') return run(async () => ({ campaign: await money.updateCampaign(DB, m[1], await readJSON(req)) }));
-  if (path === '/ads/close' && method === 'POST') return run(async () => money.closeSponsorMonth(DB, String((await readJSON(req)).month || '')));
-  if (path === '/ads/network' && method === 'POST') return run(async () => money.importNetworkReport(DB, await readJSON(req)));
+  if (path === '/ads/close' && method === 'POST') return run(async () => money.closeSponsorMonth(DB, String((await readJSON(req)).month || ''), env));
+  if (path === '/ads/network' && method === 'POST') return run(async () => money.importNetworkReport(DB, await readJSON(req), env));
   if (path === '/payouts/run' && method === 'POST') return run(async () => money.runPayouts(DB, env, { dryRun: !!(await readJSON(req)).dryRun }));
   if (path === '/money' && method === 'GET') return json(await money.portalMoney(DB));
   return null;
@@ -198,7 +198,7 @@ export async function moneyPage(path, url, env, DB, req) {
       if (path.endsWith('/connect')) {
         // A new Stripe account needs the developer's country: the welcome page asks for it.
         const country = url.searchParams.get('country');
-        if (!country && !(await money.payoutStatus(DB, pid)).connected) return Response.redirect(`${url.origin}/dev/welcome#payouts`, 302);
+        if (!country && !(await money.payoutStatus(DB, pid, env)).connected) return Response.redirect(`${url.origin}/dev/welcome#payouts`, 302);
         return Response.redirect((await money.connectLink(DB, env, siteURL(env), pid, { country })).url, 302);
       }
       await money.refreshAccount(DB, env, pid);
@@ -284,7 +284,7 @@ const ADS_LABEL = { off: 'Not in the ad loop', requested: 'In the ad loop, in re
 // The money parts of the developer page (src/dev-page.js): the balance and payout box for the
 // Money sheet, and for each game its Ads, Clips and Store products sections.
 export async function devMoneySection(DB, env, pid, games) {
-  const pay = await money.payoutStatus(DB, pid);
+  const pay = await money.payoutStatus(DB, pid, env);
   const perGame = {};
   await Promise.all(games.map(async g0 => {
     const g = await getGame(DB, g0.slug);
@@ -304,10 +304,12 @@ ${cl.length ? `<table class="t"><tr><th>Clip</th><th>Length</th><th>Status</th><
 <select name="kind"><option value="item">Item</option><option value="consumable">Consumable</option><option value="pass">Monthly pass</option></select><input name="price" placeholder="Price, like 4.99" inputmode="decimal" style="max-width:120px"><input name="ads" placeholder="Ads to unlock" inputmode="numeric" style="max-width:120px"><button class="btn small" type="submit">Add</button><div class="msg"></div></form>`;
     perGame[g.slug] = { adsLabel: ADS_LABEL[ads.status] || ads.status, clipCount: cl.length, productCount: products.length, adsHTML, clipsHTML, storeHTML };
   }));
-  const payBox = !env.STRIPE_SECRET_KEY ? '<p class="muted">Payouts open once the portal\'s Stripe account is connected.</p>'
+  const payBox = pay.owner ? '<p>You own the site. Your games\' sales go straight into its Stripe account.</p>'
+    : !env.STRIPE_SECRET_KEY ? '<p class="muted">Payouts open once the portal\'s Stripe account is connected.</p>'
     : pay.ready ? `<p>Payouts are on. Paid on the 1st of each month once you have ${usd(pay.minimumCents)} cleared.</p>`
     : `<p>${pay.connected ? 'Finish your Stripe setup to get paid.' : 'Connect a Stripe account to get paid. Stripe asks for your ID and tax details; RookieGamers never sees your bank details.'}</p><a class="btn" href="/dev/payouts/connect">${pay.connected ? 'Finish Stripe setup' : 'Connect Stripe'}</a>`;
-  const body = `<p class="muted">Every sale goes through RookieGamers. You keep ${money.SPLIT.store * 100}% of store sales after Stripe's fee and tax, and ${money.SPLIT.ads * 100}% of ad revenue. Store money clears after ${money.HOLD_DAYS} days.</p>
+  const body = pay.owner ? `<div class="panel"><h3>Your sales</h3>${payBox}</div>
+<p class="muted small">Ads, clips and store products are set per game: open a game in the list.</p>` : `<p class="muted">Every sale goes through RookieGamers. You keep ${money.SPLIT.store * 100}% of store sales after Stripe's fee and tax, and ${money.SPLIT.ads * 100}% of ad revenue. Store money clears after ${money.HOLD_DAYS} days.</p>
 <div class="panel"><h3>Balance</h3><p><strong>${usd(pay.availableCents)}</strong> ready · ${usd(pay.pendingCents)} clearing · ${usd(pay.paidCents)} paid so far</p>${payBox}</div>
 <p class="muted small">Ads, clips and store products are set per game: open a game in the list.</p>`;
   const script = `<script>

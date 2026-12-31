@@ -782,7 +782,7 @@ async function devWelcome(DB, req, env, url) {
   const me = await viewer(DB, req);
   if (!me) return Response.redirect(`${url.origin}/signin?next=/dev/welcome`, 302);
   if (!await isDeveloper(DB, me.id)) return Response.redirect(`${url.origin}/dev#join`, 302);
-  const [pay, mail] = await Promise.all([payoutStatus(DB, me.id), developerEmail(DB, me.id)]);
+  const [pay, mail] = await Promise.all([payoutStatus(DB, me.id, env), developerEmail(DB, me.id)]);
   const err = url.searchParams.get('err');
   let names = null;
   try { names = new Intl.DisplayNames(['en'], { type: 'region' }); } catch {}
@@ -790,7 +790,8 @@ async function devWelcome(DB, req, env, url) {
   const opts = PAYOUT_COUNTRIES.map(c => [c, names?.of(c) || c]).sort((a, b) => a[1].localeCompare(b[1]))
     .map(([c, n]) => `<option value="${c}"${c === here ? ' selected' : ''}>${esc(n)}</option>`).join('');
   const usd = c => '$' + (c / 100).toFixed(0);
-  const payBox = !env.STRIPE_SECRET_KEY ? '<p class="muted">Payout setup opens soon. We\'ll email you when it does, and you can still publish games now.</p>'
+  const payBox = pay.owner ? '<p class="note ok">You own the site. Your games\' sales go straight into its Stripe account.</p>'
+    : !env.STRIPE_SECRET_KEY ? '<p class="muted">Payout setup opens soon. We\'ll email you when it does, and you can still publish games now.</p>'
     : pay.ready ? '<p class="note ok">Payouts are on. You\'re all set.</p>'
     : pay.connected ? '<p>You started your Stripe setup. Finish it to get paid.</p><p><a class="btn" href="/dev/payouts/connect">Finish Stripe setup</a></p>'
     : `<form class="form" method="get" action="/dev/payouts/connect" style="max-width:420px"><label>Where you live<select name="country">${opts}</select></label><button class="btn" type="submit">Set up payouts with Stripe</button></form>

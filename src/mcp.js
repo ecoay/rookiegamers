@@ -148,7 +148,7 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { slug: SLUG }, required: ['slug'] },
     run: async (a, ctx) => ({ summary: await community.reviewSummary(ctx.DB, a.slug), reviews: await community.listReviews(ctx.DB, a.slug, { limit: 30 }) }) },
   { name: 'payout_status', description: 'Your balance (ready, clearing, paid) and whether Stripe payouts are set up.', inputSchema: { type: 'object', properties: {} },
-    run: async (a, ctx) => ({ ...(await money.payoutStatus(ctx.DB, ctx.pid)), setup: `${ctx.site}/dev/payouts/connect` }) },
+    run: async (a, ctx) => ({ ...(await money.payoutStatus(ctx.DB, ctx.pid, ctx.env)), setup: `${ctx.site}/dev/payouts/connect` }) },
 ];
 
 // Titles and behaviour hints for every tool. The Claude and ChatGPT directories require them: read-only

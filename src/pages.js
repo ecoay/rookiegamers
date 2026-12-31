@@ -3,7 +3,7 @@ import { sessionPlayer, sessionPlayerRow, providers, safeNext, setCookie } from 
 import { getShare, isBot, countShareClick, validVia, referralStats, gemHistory, GEMS, linkGems, VIA_COOKIE, SHARE_COOKIE, VIA_DAYS, REFERRAL_PLAY_MS } from './growth.js';
 import { frontPage, engagement, topScores, fame, sealIfDue } from './play.js';
 import { developerEmail, TAGS_MESSAGE } from './dev.js';
-import { payoutStatus, SPLIT, PAYOUT_MIN_CENTS } from './money.js';
+import { payoutStatus, myPasses, SPLIT, PAYOUT_MIN_CENTS } from './money.js';
 import { isDeveloper, myGames, listKeys, siteURL, getStudio, studioView, listStudios, studioTeam, playerStudios, STUDIO_SLUG_RE, ownHosts, linkAllowed } from './dev.js';
 import { mintFor } from './api.js';
 import { devMoneySection } from './money-api.js';
@@ -350,6 +350,14 @@ async function streamBotPanels(DB, env, p, have) {
   return out.join('');
 }
 
+// Monthly passes the player pays for, each with a button to cancel (or keep it after cancelling).
+function passesHTML(list) {
+  if (!list.length) return '';
+  const day = t => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  return `<h2 id="passes">Your passes</h2><div class="panel"><ul class="links">${list.map(x => `<li><span><b>${esc(x.title)}</b> · <a href="/play/${esc(x.game)}">${esc(x.gameTitle)}</a><br><span class="muted small">${'$' + (x.priceCents / 100).toFixed(2)}/month · ${x.renews ? `renews ${day(x.endsAt)}` : `cancelled, ends ${day(x.endsAt)}`}</span></span>
+<span>${x.renews ? `<button class="btn ghost small" type="button" data-pass="${esc(x.order)}" data-act="cancel">Cancel my pass</button>` : `<button class="btn small" type="button" data-pass="${esc(x.order)}" data-act="resume">Keep my pass</button>`}<span class="muted small"></span></span></li>`).join('')}</ul></div>`;
+}
+
 // Gems, the invite link, referrals and linked networks, on your own profile.
 async function myGrowth(DB, env, p) {
   const prov = providers(env).social;
@@ -527,6 +535,7 @@ async function profilePage(DB, req, env, id) {
   ]);
   const mine = me && me.id === id;
   const growth = mine ? await myGrowth(DB, env, p) : '';
+  const passes = mine ? passesHTML(await myPasses(DB, id)) : '';
   const g = await progress(DB, p, { hall: st.hallCount, games: st.gameCount });
   if (mine) { await claimEarned(DB, p); await claimFrames(DB, p, g); }
   const hall = await hallTrophies(DB, id);
@@ -557,7 +566,7 @@ ${theirFriends}
 ${mine ? `<h2>Your profile</h2><form class="form" id="profForm"><input name="name" maxlength="18" value="${esc(pub.name)}" aria-label="Display name">
 ${titles.results.length ? `<select name="title" style="padding:10px;border-radius:12px;background:var(--panel2);color:var(--text);border:1px solid var(--line)"><option value="">No title</option>${titles.results.map(t => `<option${t.title === pub.title ? ' selected' : ''}>${esc(t.title)}</option>`).join('')}</select>` : ''}
 <label class="chk muted"><input type="checkbox" name="discoverable"${p.discoverable === 0 ? '' : ' checked'}> Show me in Find players on multiplayer games (friends always see you)</label>
-<div style="display:flex;gap:8px"><button class="btn" type="submit">Save</button><button class="btn ghost" type="button" id="signOut">Sign out</button></div><div id="profMsg"></div></form>${growth}
+<div style="display:flex;gap:8px"><button class="btn" type="submit">Save</button><button class="btn ghost" type="button" id="signOut">Sign out</button></div><div id="profMsg"></div></form>${passes}${growth}
 <details class="danger" style="margin-top:28px"><summary class="muted">Delete my account</summary><p class="muted">This removes your profile, linked sign-ins, scores, gems and play history for good. See <a href="/data-deletion">data deletion</a>.</p>
 <form class="form" id="delForm"><input name="confirm" placeholder="Type DELETE" aria-label="Type DELETE to confirm" autocomplete="off"><button class="btn ghost" type="submit">Delete my account</button><div id="delMsg"></div></form></details>` : ''}
 <h2 id="games">Games played <span class="muted">${st.games.length}</span></h2>${st.games.length ? `<table class="t"><tr><th>Game</th>${anyLevel ? '<th>Level</th>' : ''}<th>Best</th><th>Played</th></tr>${st.games.map(r => `<tr><td><a href="/play/${esc(r.slug)}">${esc(r.title)}</a></td>${anyLevel ? `<td>${r.gameLevel ? r.gameLevel : '<span class="muted">-</span>'}</td>` : ''}<td>${r.best == null ? '<span class="muted">-</span>' : `${r.best.toLocaleString('en-US')} <span class="muted">${esc(r.scoreLabel.toLowerCase())}</span>`}</td><td>${hrs(r.minutes)}</td></tr>`).join('')}</table>` : '<p class="muted">No games yet.</p>'}
@@ -568,6 +577,7 @@ ${titles.results.length ? `<h2>Titles</h2><ul>${titles.results.map(t => `<li>${e
 document.getElementById('profForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/me',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:f.get('name'),title:f.has('title')?f.get('title'):undefined,discoverable:f.has('discoverable')})});document.getElementById('profMsg').innerHTML=r.ok?'<div class="note ok">Saved.</div>':'<div class="note err">Couldn\\'t save.</div>';if(r.ok)setTimeout(()=>location.reload(),500)};
 document.getElementById('delForm').onsubmit=async e=>{e.preventDefault();const c=new FormData(e.target).get('confirm');const r=await fetch('/api/me/delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({confirm:c})});const j=await r.json().catch(()=>({}));if(r.ok){location.href='/data-deletion?done=1';return}document.getElementById('delMsg').innerHTML='<div class="note err"></div>';document.getElementById('delMsg').firstChild.textContent=j.error||'Could not delete.'};
 document.querySelectorAll('[data-leave]').forEach(b=>b.onclick=async()=>{if(!confirm('Leave this studio\\'s team?'))return;const r=await fetch('/api/studios/leave',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({studio:b.dataset.leave})});if(r.ok)location.reload()});
+document.querySelectorAll('[data-pass]').forEach(b=>b.onclick=async()=>{const c=b.dataset.act==='cancel';if(c&&!confirm('Cancel this pass? It keeps working until the end of the month you paid for, then stops. You will not be charged again.'))return;b.disabled=true;const r=await fetch('/api/me/passes/'+b.dataset.pass+'/'+b.dataset.act,{method:'POST',headers:{'content-type':'application/json'},body:'{}'});const j=await r.json().catch(()=>({}));if(r.ok)location.reload();else{b.disabled=false;b.nextElementSibling.textContent=j.error||'Try again.'}});
 document.getElementById('signOut').onclick=async()=>{await fetch('/api/auth/signout',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});location.href='/'};
 const ic=document.getElementById('inviteCopy');if(ic)ic.onclick=async()=>{const i=document.getElementById('inviteUrl');i.select();try{await navigator.clipboard.writeText(i.value)}catch(e){document.execCommand('copy')}ic.textContent='Copied'};
 const is=document.getElementById('inviteShare');if(is&&navigator.share)is.hidden=false;if(is)is.onclick=()=>navigator.share({title:'RookieGamers',text:'Play free games with me on RookieGamers.',url:document.getElementById('inviteUrl').value}).catch(()=>{});

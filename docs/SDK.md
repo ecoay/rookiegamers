@@ -355,7 +355,7 @@ A clip of 30 seconds or less can be **promoted**: pay a budget ($20 to $5,000) t
 
 ### Store
 
-Each game has its own store: items players keep and monthly passes. You set the products and prices (from `/dev`, `PUT /api/dev/games/<slug>/products/<sku>`, or the `set_product` tool). Each product can be:
+Each game has its own store: items players keep, consumables they can buy again and again, and monthly passes. You set the products and prices (from `/dev`, `PUT /api/dev/games/<slug>/products/<sku>`, or the `set_product` tool). Each product can be:
 
 - **bought for cash** through RookieGamers' checkout. You keep 90% after Stripe's fee and any sales tax;
 - **unlocked by watching ads**, a number of rewarded ads you choose (passes unlocked this way last `adDays` days);
@@ -363,10 +363,12 @@ Each game has its own store: items players keep and monthly passes. You set the 
 
 | Call | Does |
 | --- | --- |
-| `rg.store.items()` | `{ items, owned }`. Each item has `sku`, `title`, `kind` (`"item"` or `"pass"`), `priceCents`, `adUnlock`, `adProgress`, `coinPriceCents` and `owned` |
+| `rg.store.items()` | `{ items, owned }`. Each item has `sku`, `title`, `kind` (`"item"`, `"consumable"` or `"pass"`), `priceCents`, `adUnlock`, `adProgress`, `coinPriceCents`, `owned` and, for a pass the player pays for, `renews` |
 | `rg.store.owned()` | `[{ sku, source, expiresAt }]` for the signed-in player, `[]` for guests |
 | `rg.store.has(sku)` | `true` if the player owns it now |
-| `rg.store.buy(sku)` | Signs the player in if needed and opens checkout in a new window. Resolves to `{ bought, sku }` once paid, or `bought: false` if they closed it |
+| `rg.store.buy(sku)` | Signs the player in if needed and opens checkout in a new window. Resolves to `{ bought, sku, order }` once paid, or `bought: false` if they closed it |
+| `rg.store.cancelPass(sku)` | Cancels a monthly pass. It keeps working until the paid month ends, then stops and isn't charged again. `{ ok, renews: false, endsAt }` |
+| `rg.store.resumePass(sku)` | Undoes a cancel before the month ends. `{ ok, renews: true }` |
 | `rg.store.unlock(sku)` | Plays one rewarded ad toward the item. Resolves to `{ rewarded, progress, needed, unlocked }` |
 
 The portal keeps track of what each player owns, on every device. A game's server can ask too:
@@ -375,6 +377,33 @@ The portal keeps track of what each player owns, on every device. A game's serve
 GET https://rookiegamers.com/api/v1/store/<slug>/entitlements?player=<player id>
 Authorization: Bearer rgs_...your server key...
 ```
+
+#### Consumables
+
+Players can always cancel a monthly pass from **Your passes** on their RookieGamers profile, even if your game has no cancel button. Showing one in your store with `rg.store.cancelPass` is still a good idea.
+
+A consumable (coins, a refill, an extra crew member) can be bought as many times as the player likes. It's never "owned", so `rg.store.has(sku)` stays `false`; your game's server hands it out. Consumables are sold for cash only and need a game with a server.
+
+1. Ask which purchases are paid for and not handed out yet:
+
+```http
+GET https://rookiegamers.com/api/v1/store/<slug>/purchases?player=<player id>
+Authorization: Bearer rgs_...your server key...
+```
+
+   It answers `{ player, purchases: [{ id, sku, paidAt, consumed, refunded }] }`. Refunded purchases stay in the list so you can take them back. Add `&all=1` to include the used ones.
+
+2. Save the purchase `id` with the player on your side, so it can only count once.
+3. Then mark it used:
+
+```http
+POST https://rookiegamers.com/api/v1/store/<slug>/purchases/<id>/consume
+Authorization: Bearer rgs_...your server key...
+```
+
+   It answers `{ id, sku, consumed: true, first }`. It's safe to repeat; `first` is `true` only the first time. A refunded purchase answers `409`.
+
+Do step 2 before step 3. If the connection drops between them, the purchase shows up again next time and nothing is lost.
 
 ### Coming later
 

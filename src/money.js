@@ -31,6 +31,7 @@ export const AD_RULES = {
 const ADS = ['off', 'requested', 'approved', 'rejected', 'paused'];
 const FORMATS = ['rewarded', 'midgame'];
 const SKU_RE = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
+const KINDS = ['item', 'consumable', 'pass'];
 const MAX_PRODUCTS = 50;
 
 export class MoneyError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -39,7 +40,8 @@ const fail = (status, msg) => { throw new MoneyError(status, msg); };
 /* ---------- schema ---------- */
 
 const SCHEMA = [
-  // A game's store channel. kind 'item' is bought once and kept; 'pass' renews monthly.
+  // A game's store channel. kind 'item' is bought once and kept; 'consumable' can be bought over and
+  // over and is used up by the game; 'pass' renews monthly.
   // price_cents null means not sold for cash. ad_unlock > 0 means N rewarded ads unlock it
   // (for ad_days days if it's a pass, for good if it's an item).
   `CREATE TABLE IF NOT EXISTS products (game TEXT NOT NULL, sku TEXT NOT NULL, title TEXT NOT NULL, blurb TEXT NOT NULL DEFAULT '',
@@ -95,10 +97,14 @@ const COLUMNS = [
   'ALTER TABLE games ADD COLUMN ads_agreed_at INTEGER',
   'ALTER TABLE games ADD COLUMN ads_terms TEXT',
   'ALTER TABLE campaigns ADD COLUMN clip TEXT',
+  // When a game used up a consumable order.
+  'ALTER TABLE orders ADD COLUMN consumed_at INTEGER',
   'ALTER TABLE ad_views ADD COLUMN clip TEXT',
   'ALTER TABLE ad_views ADD COLUMN min_ms INTEGER',
   'ALTER TABLE developers ADD COLUMN stripe_account TEXT',
   'ALTER TABLE developers ADD COLUMN payouts_ready INTEGER NOT NULL DEFAULT 0',
+  // A monthly pass the player cancelled: it stops renewing and ends at this time (null = renews).
+  'ALTER TABLE orders ADD COLUMN cancel_at INTEGER',
 ];
 
 export async function migrateMoney(DB) {
@@ -315,7 +321,7 @@ export async function putProduct(DB, g, sku, b) {
   if (b.blurb !== undefined) p.blurb = cleanText(b.blurb, 200);
   if (b.kind !== undefined) {
     if (old && old.kind !== b.kind && await DB.prepare('SELECT 1 FROM orders WHERE game = ? AND sku = ? LIMIT 1').bind(g.slug, sku).first()) fail(409, 'This product has been sold, so its kind can\'t change. Make a new sku.');
-    p.kind = b.kind === 'pass' ? 'pass' : 'item';
+    p.kind = KINDS.includes(b.kind) ? b.kind : 'item';
   }
   if (b.priceCents !== undefined) {
     const c = b.priceCents === null || b.priceCents === '' ? null : Math.round(Number(b.priceCents));
@@ -326,6 +332,7 @@ export async function putProduct(DB, g, sku, b) {
   if (b.adDays !== undefined) p.ad_days = Math.min(30, Math.max(1, Math.round(Number(b.adDays)) || 1));
   if (b.coin !== undefined) p.coin_ok = b.coin ? 1 : 0;
   if (b.active !== undefined) p.active = b.active ? 1 : 0;
+  if (p.kind === 'consumable' && p.ad_unlock) fail(400, 'A consumable is sold for cash only. Leave adUnlock out.');
   if (p.price_cents == null && !p.ad_unlock) fail(400, 'Give it a cash price (priceCents), an ad unlock (adUnlock), or both.');
   await DB.prepare(`INSERT INTO products (game, sku, title, blurb, kind, price_cents, ad_unlock, ad_days, coin_ok, active, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (game, sku) DO UPDATE SET title = excluded.title, blurb = excluded.blurb, kind = excluded.kind,
@@ -338,7 +345,8 @@ export async function putProduct(DB, g, sku, b) {
 
 // Products that were sold are switched off instead of deleted, so owners keep them.
 export async function deleteProduct(DB, g, sku) {
-  const sold = await DB.prepare('SELECT 1 FROM entitlements WHERE game = ? AND sku = ? LIMIT 1').bind(g.slug, sku).first();
+  const sold = await DB.prepare('SELECT 1 FROM entitlements WHERE game = ? AND sku = ? LIMIT 1').bind(g.slug, sku).first()
+    || await DB.prepare("SELECT 1 FROM orders WHERE game = ? AND sku = ? AND kind = 'consumable' LIMIT 1").bind(g.slug, sku).first();
   if (sold) { await DB.prepare('UPDATE products SET active = 0, updated_at = ? WHERE game = ? AND sku = ?').bind(now(), g.slug, sku).run(); return { deleted: false, active: false }; }
   await DB.prepare('DELETE FROM products WHERE game = ? AND sku = ?').bind(g.slug, sku).run();
   return { deleted: true };
@@ -364,13 +372,65 @@ export async function storeFor(DB, g, pid) {
   const mine = pid ? await owned(DB, pid, g.slug) : [];
   const progress = pid ? Object.fromEntries((await DB.prepare('SELECT sku, views FROM ad_progress WHERE player_id = ? AND game = ?').bind(pid, g.slug).all()).results.map(r => [r.sku, r.views])) : {};
   const adsReady = adsOn(g, 'rewarded');
+  const subs = pid && mine.some(m => m.source === 'cash') ? await activeSubs(DB, pid, g.slug) : [];
   return {
     items: items.map(i => {
       const own = mine.find(m => m.sku === i.sku);
-      return { ...i, owned: !!own, expiresAt: own ? own.expiresAt : null, adProgress: i.adUnlock && adsReady ? progress[i.sku] || 0 : null, adUnlock: adsReady ? i.adUnlock : 0 };
+      const sub = i.kind === 'pass' && own && own.source === 'cash' ? subs.find(o => o.sku === i.sku) : null;
+      return { ...i, owned: !!own, expiresAt: own ? own.expiresAt : null, renews: sub ? !sub.cancel_at : null, adProgress: i.adUnlock && adsReady ? progress[i.sku] || 0 : null, adUnlock: adsReady ? i.adUnlock : 0 };
     }),
     owned: mine,
   };
+}
+
+// Paid orders for consumables, newest last: what the game still has to hand over (not consumed) and
+// what was refunded, so it can take that back. Used-up orders are left out unless all is set.
+export async function purchases(DB, pid, game, { all = false } = {}) {
+  const rows = (await DB.prepare(`SELECT id, sku, status, paid_at, consumed_at FROM orders WHERE player_id = ? AND game = ? AND kind = 'consumable'
+    AND (status = 'refunded' OR (status = 'paid' ${all ? '' : 'AND consumed_at IS NULL'})) ORDER BY paid_at, id LIMIT 500`).bind(pid, game).all()).results;
+  return rows.map(r => ({ id: r.id, sku: r.sku, paidAt: r.paid_at, consumed: !!r.consumed_at, refunded: r.status === 'refunded' }));
+}
+
+// Mark one used up. Safe to repeat: only the first call says first: true.
+export async function consumePurchase(DB, game, id) {
+  const o = await DB.prepare("SELECT id, sku, status FROM orders WHERE id = ? AND game = ? AND kind = 'consumable'").bind(String(id), game).first();
+  if (!o || !['paid', 'refunded'].includes(o.status)) fail(404, 'No such purchase.');
+  if (o.status === 'refunded') fail(409, 'That purchase was refunded.');
+  const r = await DB.prepare("UPDATE orders SET consumed_at = ? WHERE id = ? AND status = 'paid' AND consumed_at IS NULL").bind(now(), o.id).run();
+  return { id: o.id, sku: o.sku, consumed: true, first: !!(r.meta && r.meta.changes) };
+}
+
+/* ---------- monthly passes: the player can always cancel ---------- */
+
+// Paid monthly passes with a live Stripe subscription, newest first.
+const activeSubs = async (DB, pid, game) => (await DB.prepare(`SELECT * FROM orders WHERE player_id = ? AND kind = 'pass' AND status = 'paid' AND stripe_sub IS NOT NULL
+  ${game ? 'AND game = ?' : ''} ORDER BY paid_at DESC`).bind(...(game ? [pid, game] : [pid])).all()).results;
+
+// Every pass a player pays for, across games, for their profile: what it is, when it renews or ends.
+export async function myPasses(DB, pid) {
+  const out = [];
+  for (const o of await activeSubs(DB, pid)) {
+    const e = await DB.prepare("SELECT expires_at FROM entitlements WHERE player_id = ? AND game = ? AND sku = ? AND source = 'cash' AND order_id = ?").bind(pid, o.game, o.sku, o.id).first();
+    if (!e || (e.expires_at && e.expires_at <= now())) continue;
+    const [p, g] = await Promise.all([DB.prepare('SELECT title FROM products WHERE game = ? AND sku = ?').bind(o.game, o.sku).first(), getGame(DB, o.game)]);
+    out.push({ order: o.id, game: o.game, gameTitle: g ? g.title : o.game, sku: o.sku, title: p ? p.title : o.sku, priceCents: o.amount_cents,
+      renews: !o.cancel_at, endsAt: o.cancel_at || e.expires_at });
+  }
+  return out;
+}
+
+// Cancel (or undo the cancel of) a pass. It keeps working to the end of the month already paid for;
+// Stripe ends the subscription then and customer.subscription.deleted takes the pass away.
+export async function cancelPass(DB, env, pid, { order, game, sku } = {}, { resume = false } = {}) {
+  const o = order ? await getOrder(DB, order)
+    : (await activeSubs(DB, pid, String(game || ''))).find(x => x.sku === String(sku || ''));
+  if (!o || o.player_id !== pid || o.kind !== 'pass' || o.status !== 'paid' || !o.stripe_sub) fail(404, 'You don\'t have that pass.');
+  if (!stripeReady(env)) fail(503, 'The store isn\'t open yet.');
+  const s = await stripe(env, 'POST', `/v1/subscriptions/${o.stripe_sub}`, { cancel_at_period_end: resume ? 'false' : 'true' });
+  const end = ((s.cancel_at || s.current_period_end || s.items?.data?.[0]?.current_period_end || 0) * 1000) || null;
+  const cancelAt = resume ? null : end || now();
+  await DB.prepare('UPDATE orders SET cancel_at = ? WHERE id = ?').bind(cancelAt, o.id).run();
+  return { order: o.id, game: o.game, sku: o.sku, renews: !cancelAt, endsAt: cancelAt };
 }
 
 /* ---------- checkout (the portal's Stripe account is the seller) ---------- */
@@ -467,7 +527,8 @@ export async function handleStripeEvent(DB, env, ev) {
         // The first invoice records the sale and sets the exact period; until then, a month.
         await grant(DB, o.player_id, o.game, o.sku, 'cash', now() + 32 * DAY, o.id);
       } else {
-        await grant(DB, o.player_id, o.game, o.sku, 'cash', null, o.id);
+        // A consumable is never owned: the game's server sees the paid order and uses it up.
+        if (o.kind !== 'consumable') await grant(DB, o.player_id, o.game, o.sku, 'cash', null, o.id);
         await recordSale(DB, env, o, { ref: 'pi:' + (obj.payment_intent || o.id), gross: obj.amount_total ?? o.amount_cents, tax: obj.total_details?.amount_tax || 0, pi: obj.payment_intent });
       }
       return { ok: true, fulfilled: o.id };
@@ -483,6 +544,15 @@ export async function handleStripeEvent(DB, env, ev) {
       const tax = obj.tax ?? (obj.total_taxes || []).reduce((a, t) => a + (t.amount || 0), 0);
       await recordSale(DB, env, o, { ref: 'in:' + obj.id, gross: obj.amount_paid || 0, tax: tax || 0, charge: typeof obj.charge === 'string' ? obj.charge : null });
       return { ok: true, renewed: o.id };
+    }
+    // Cancelled or resumed outside the portal (Stripe's dashboard, a support request): keep in step.
+    case 'customer.subscription.updated': {
+      const o = await getOrder(DB, metaOrder(obj)) || await DB.prepare('SELECT * FROM orders WHERE stripe_sub = ?').bind(String(obj.id)).first();
+      if (o) {
+        const end = obj.cancel_at || (obj.cancel_at_period_end ? obj.current_period_end || obj.items?.data?.[0]?.current_period_end : null);
+        await DB.prepare('UPDATE orders SET cancel_at = ? WHERE id = ?').bind(end ? end * 1000 : null, o.id).run();
+      }
+      return { ok: true };
     }
     case 'customer.subscription.deleted': {
       const o = await getOrder(DB, metaOrder(obj)) || await DB.prepare('SELECT * FROM orders WHERE stripe_sub = ?').bind(String(obj.id)).first();
@@ -513,7 +583,7 @@ async function refund(DB, charge) {
   if (want < already.n) await addLedger(DB, { developer: sale.developer, game: sale.game, kind: 'refund', ref: `${sale.ref}#${charge.amount_refunded}`, gross: -(charge.amount_refunded || 0), dev: want - already.n });
   if (charge.refunded) {
     const o = charge.payment_intent ? await DB.prepare('SELECT * FROM orders WHERE stripe_pi = ?').bind(charge.payment_intent).first() : null;
-    if (o) { await DB.prepare(`UPDATE orders SET status = 'refunded' WHERE id = ?`).bind(o.id).run(); await revoke(DB, o.player_id, o.game, o.sku); }
+    if (o) { await DB.prepare(`UPDATE orders SET status = 'refunded' WHERE id = ?`).bind(o.id).run(); if (o.kind !== 'consumable') await revoke(DB, o.player_id, o.game, o.sku); }
   }
   return { ok: true, refunded: sale.ref };
 }

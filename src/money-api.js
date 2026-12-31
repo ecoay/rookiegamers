@@ -24,6 +24,11 @@ const send = (r, ok = 200, cors = false) => {
 
 /* ---------- /api/v1: from the SDK and the portal page ---------- */
 
+const serverKey = async (req, g) => {
+  const auth = req.headers.get('authorization') || '';
+  return !!(g && g.key_hash && /^Bearer rgs_/.test(auth) && await sha256(auth.slice(7).trim()) === g.key_hash);
+};
+
 export async function moneyV1(req, env, DB, url, path) {
   const method = req.method, site = siteURL(env);
   let m;
@@ -57,14 +62,19 @@ export async function moneyV1(req, env, DB, url, path) {
     const b = await readJSON(req);
     return send(await money.completeAd(DB, env, b.view, b.secret), 200, true);
   }
-  // A game's server checks what a player owns, with its rgs_ key.
-  if ((m = path.match(new RegExp(`^/store/${SLUG}/entitlements$`))) && method === 'GET') {
+  // A game's server checks what a player owns and which consumables they paid for, with its rgs_ key.
+  if ((m = path.match(new RegExp(`^/store/${SLUG}/(entitlements|purchases)$`))) && method === 'GET') {
     const g = await getGame(DB, m[1]);
-    const auth = req.headers.get('authorization') || '';
-    if (!g || !/^Bearer rgs_/.test(auth) || !g.key_hash || await sha256(auth.slice(7).trim()) !== g.key_hash) return cjson({ error: 'Send the game\'s server key.' }, 401);
+    if (!await serverKey(req, g)) return cjson({ error: 'Send the game\'s server key.' }, 401);
     const pid = String(url.searchParams.get('player') || '');
     if (!await getPlayer(DB, pid)) return cjson({ error: 'Unknown player.' }, 404);
+    if (m[2] === 'purchases') return cjson({ player: pid, purchases: await money.purchases(DB, pid, g.slug, { all: url.searchParams.get('all') === '1' }) });
     return cjson({ player: pid, owned: await money.owned(DB, pid, g.slug) });
+  }
+  if ((m = path.match(new RegExp(`^/store/${SLUG}/purchases/(or[a-f0-9]{20})/consume$`))) && method === 'POST') {
+    const g = await getGame(DB, m[1]);
+    if (!await serverKey(req, g)) return cjson({ error: 'Send the game\'s server key.' }, 401);
+    return send(await errors(() => money.consumePurchase(DB, g.slug, m[2])), 200, true);
   }
   if ((m = path.match(new RegExp(`^/store/${SLUG}$`))) && method === 'GET') {
     const g = await getGame(DB, m[1]);
@@ -79,6 +89,15 @@ export async function moneyV1(req, env, DB, url, path) {
     const pid = await bearerPlayer(DB, env, req, g.slug);
     if (!pid) return cjson({ error: 'Sign in to buy.', signin: true }, 401);
     return send(await errors(() => money.createCheckout(DB, env, site, g, pid, b.sku, { method: b.method })), 200, true);
+  }
+  // A player cancels a monthly pass from inside the game ({ sku }), or undoes that ({ sku, resume: true }).
+  if ((m = path.match(new RegExp(`^/store/${SLUG}/pass/(cancel|resume)$`))) && method === 'POST') {
+    const g = await getGame(DB, m[1]);
+    if (!g) return cjson({ error: 'Unknown game.' }, 404);
+    const pid = await bearerPlayer(DB, env, req, g.slug);
+    if (!pid) return cjson({ error: 'Sign in first.', signin: true }, 401);
+    const b = await readJSON(req);
+    return send(await errors(() => money.cancelPass(DB, env, pid, { game: g.slug, sku: String(b.sku || '') }, { resume: m[2] === 'resume' })), 200, true);
   }
   if ((m = path.match(/^\/store\/orders\/(or[a-f0-9]{20})$/)) && method === 'GET') {
     const pid = await bearerPlayer(DB, env, req, String(url.searchParams.get('game') || ''));
@@ -277,9 +296,9 @@ ${ads.status === 'off' || ads.status === 'rejected' ? `<p class="muted">Join the
 ${cl.length ? `<table class="t"><tr><th>Clip</th><th>Length</th><th>Status</th><th></th></tr>${cl.map(c => `<tr><td><a href="/clips/${esc(c.id)}.mp4" target="_blank" rel="noopener">${esc(c.title)}</a></td><td>${Math.round(c.seconds)}s</td><td>${esc(c.status)}${c.note ? ` <span class="muted">(${esc(c.note)})</span>` : ''}</td><td>${c.status === 'approved' && c.seconds <= clips.CLIP.shortS + 0.5 ? `<form class="promo" data-game="${esc(g.slug)}" data-clip="${esc(c.id)}" style="display:inline-flex;gap:6px"><input name="budget" placeholder="Budget, like 50" inputmode="decimal" style="max-width:110px"><button class="btn small" type="submit">Promote</button></form> ` : ''}<button class="btn ghost small" data-del-clip="${esc(c.id)}" data-game="${esc(g.slug)}" type="button">Remove</button></td></tr>`).join('')}</table>` : ''}
 <form class="clipup" data-game="${esc(g.slug)}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px"><input type="file" name="file" accept="video/mp4" required><button class="btn small" type="submit">Upload clip</button><span class="msg"></span></form>`
       : '<p class="muted">Clips open once the game is in the ad loop. Join it under Ads.</p>';
-    const storeHTML = `${products.length ? `<table class="t"><tr><th>Product</th><th>Kind</th><th>Price</th><th>Ads to unlock</th><th></th></tr>${products.map(p => `<tr><td>${esc(p.title)} <code>${esc(p.sku)}</code>${p.active ? '' : ' <span class="muted">(off)</span>'}</td><td>${p.kind === 'pass' ? 'Monthly pass' : 'Item'}</td><td>${p.priceCents ? usd(p.priceCents) : '-'}</td><td>${p.adUnlock || '-'}</td><td><button class="btn ghost small" data-del-sku="${esc(p.sku)}" data-game="${esc(g.slug)}" type="button">Remove</button></td></tr>`).join('')}</table>` : '<p class="muted small">No products yet. Add an item or a monthly pass players can buy with cash, unlock by watching ads, or both.</p>'}
+    const storeHTML = `${products.length ? `<table class="t"><tr><th>Product</th><th>Kind</th><th>Price</th><th>Ads to unlock</th><th></th></tr>${products.map(p => `<tr><td>${esc(p.title)} <code>${esc(p.sku)}</code>${p.active ? '' : ' <span class="muted">(off)</span>'}</td><td>${{ pass: 'Monthly pass', consumable: 'Consumable' }[p.kind] || 'Item'}</td><td>${p.priceCents ? usd(p.priceCents) : '-'}</td><td>${p.adUnlock || '-'}</td><td><button class="btn ghost small" data-del-sku="${esc(p.sku)}" data-game="${esc(g.slug)}" type="button">Remove</button></td></tr>`).join('')}</table>` : '<p class="muted small">No products yet. Add an item or a monthly pass players can buy with cash, unlock by watching ads, or both.</p>'}
 <form class="form prod" data-game="${esc(g.slug)}" style="flex-direction:row;flex-wrap:wrap;gap:8px;margin-top:8px"><input name="sku" placeholder="sku, like skin.gold" required style="max-width:160px"><input name="title" placeholder="Title" required style="max-width:180px">
-<select name="kind"><option value="item">Item</option><option value="pass">Monthly pass</option></select><input name="price" placeholder="Price, like 4.99" inputmode="decimal" style="max-width:120px"><input name="ads" placeholder="Ads to unlock" inputmode="numeric" style="max-width:120px"><button class="btn small" type="submit">Add</button><div class="msg"></div></form>`;
+<select name="kind"><option value="item">Item</option><option value="consumable">Consumable</option><option value="pass">Monthly pass</option></select><input name="price" placeholder="Price, like 4.99" inputmode="decimal" style="max-width:120px"><input name="ads" placeholder="Ads to unlock" inputmode="numeric" style="max-width:120px"><button class="btn small" type="submit">Add</button><div class="msg"></div></form>`;
     perGame[g.slug] = { adsLabel: ADS_LABEL[ads.status] || ads.status, clipCount: cl.length, productCount: products.length, adsHTML, clipsHTML, storeHTML };
   }));
   const payBox = !env.STRIPE_SECRET_KEY ? '<p class="muted">Payouts open once the portal\'s Stripe account is connected.</p>'

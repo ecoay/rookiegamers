@@ -1,6 +1,6 @@
 import { sessionPlayer } from './auth.js';
 import { coverSrc } from './db.js';
-import { devGameView, reviewQueue, listStudios } from './dev.js';
+import { devGameView, reviewQueue, listStudios, welcomeExisting } from './dev.js';
 import { layout, html, esc, viewer } from './pages.js';
 import { adminHackathonsSection, adminHackathonQueue, HACK_ADMIN_JS, openHackathons, hackApproveControl } from './hackathons.js';
 
@@ -130,6 +130,17 @@ ${team.length ? `<div class="members">${team.map(t => `<div class="mem"><img src
 </details>`;
 }
 
+// One-time payouts email for developers who joined before email worked (dev.welcomeExisting).
+async function payoutsEmailSection(DB, env) {
+  const { recipients, noEmail, preview, canSend } = await welcomeExisting(DB, env);
+  if (!recipients.length && !noEmail.length) return '';
+  const who = recipients.map(r => `${esc(r.name)} <span class="muted">${esc(r.to)}</span>`).join('<br>');
+  return `<h2>Payouts email to existing developers</h2><p class="muted">Developers who joined before the welcome email worked never got it. This sends each one, once, the Stripe payouts email below. New developers get the welcome email by themselves.</p>
+<div class="panel"><p><b>Goes to ${recipients.length}:</b><br>${who || '<span class="muted">Nobody</span>'}</p>${noEmail.length ? `<p class="note">No email on file, message them yourself: ${noEmail.map(r => esc(r.name)).join(', ')}</p>` : ''}
+<details><summary>Preview: ${esc(preview.subject)}</summary><iframe title="Email preview" sandbox style="width:100%;height:900px;border:0;margin-top:10px;background:#0b0b0b" srcdoc="${esc(preview.html)}"></iframe></details>
+<div class="acts">${!recipients.length ? '' : canSend ? `<button class="btn" type="button" id="payoutsSend" data-n="${recipients.length}">Send to ${recipients.length} developers</button>` : '<span class="note err">Email is off until RESEND_API_KEY is set in Cloudflare.</span>'}<span class="msg" id="payoutsMsg"></span></div></div>`;
+}
+
 export async function adminPage(DB, env, req) {
   const me = await viewer(DB, req);
   if (!me) return Response.redirect(new URL('/signin?next=/admin', req.url).href, 302);
@@ -145,6 +156,7 @@ ${await adminHackathonQueue(DB)}
 <h2>Games</h2>${games.map(g => gameForm(g, studios)).join('')}
 ${await adminHackathonsSection(DB, games)}
 <h2>Game studios</h2>${studiosSection(studios, 'A studio has a name, icon, bio, outside game links and a team. Pick it on a game above and the game page shows the studio\'s icon and links to its studio page.', true)}
+${await payoutsEmailSection(DB, env)}
 <h2>Developer invites</h2><form class="form" id="invForm" style="flex-direction:row;max-width:620px"><input name="note" placeholder="Who it's for, like Chris" aria-label="Who it's for"><button class="btn" type="submit">Make invite</button></form><div id="invMsg" style="margin:10px 0"></div>`;
   const script = `<script>
 ${helpersJS('/api/admin')}
@@ -162,6 +174,7 @@ document.querySelectorAll('.adm[data-slug]').forEach(d=>{const slug=d.dataset.sl
 document.querySelectorAll('.q').forEach(q=>q.querySelectorAll('[data-review]').forEach(btn=>btn.onclick=async()=>{const msg=q.querySelector('.msg');say(msg,'Working...');try{await api('POST','/games/'+q.dataset.slug+'/review',{status:btn.dataset.review,note:q.querySelector('input').value});location.reload()}catch(err){say(msg,err.message,1)}}));
 ${STUDIO_JS}
 ${HACK_ADMIN_JS}
+const pe=document.getElementById('payoutsSend');if(pe)pe.onclick=async()=>{const m=document.getElementById('payoutsMsg');if(!confirm('Send the payouts email to '+pe.dataset.n+' developers now?'))return;say(m,'Sending...');try{const r=await api('POST','/developers/welcome',{});say(m,'Sent to '+r.sent.length+'.'+(r.failed.length?' Failed: '+r.failed.map(f=>f.name+' ('+f.reason+')').join(', '):''),r.failed.length?1:0);pe.remove()}catch(err){say(m,err.message,1)}};
 document.getElementById('invForm').onsubmit=async e=>{e.preventDefault();const m=document.getElementById('invMsg');try{const r=await api('POST','/invites',{note:new FormData(e.target).get('note')});const link=r.url+r.invite;m.innerHTML='<div class="note ok">Send this link (works once): <code></code></div>';m.querySelector('code').textContent=link}catch(err){m.innerHTML='<div class="note err"></div>';m.firstChild.textContent=err.message}};
 </script>`;
   return html(layout({ title: 'Admin', me, robots: 'noindex', body, scripts: '<script src="/crop.js"></script>' + script, analytics: false }));
